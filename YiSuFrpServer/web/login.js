@@ -40,7 +40,7 @@ form.onsubmit = async (event) => {
     error.textContent = "无法连接服务器，请检查网络后重试。";
   }
   submit.disabled = false;
-  submit.textContent = "登录";
+  submit.textContent = "登录控制台";
 };
 window.addEventListener("pageshow", (event) => {
   if (event.persisted) location.reload();

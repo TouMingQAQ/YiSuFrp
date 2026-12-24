@@ -118,8 +118,6 @@ func themeAsset(w http.ResponseWriter, r *http.Request) bool {
 		asset(w, r, "style.css", "text/css")
 	case "/icon.png":
 		asset(w, r, "icon.png", "image/png")
-	case "/server.webp":
-		asset(w, r, "server.webp", "image/webp")
 	default:
 		return false
 	}

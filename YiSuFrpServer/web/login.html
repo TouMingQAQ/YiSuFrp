@@ -10,19 +10,17 @@
   </head>
   <body class="login-page">
     <main class="login-shell">
-      <div class="login-visual sky">
-        <div class="brand"><img src="/icon.png" width="40" height="40" alt="" />YiSuFrp</div>
-        <img class="portrait" src="/server.webp" alt="" />
-      </div>
       <form id="login" method="post" action="/admin/login">
-        <div class="edition">YiSuFrp Server <span>v0.0.3</span></div>
-        <h1>登录管理后台</h1>
+        <div class="brand">
+          <img src="/icon.png" width="40" height="40" alt="" />YiSuFrp<span>服务端</span>
+        </div>
+        <h1>登录管理控制台</h1>
         <div class="field">
-          <label for="username">账号</label>
+          <label for="username">管理员账号</label>
           <input
             id="username"
             name="username"
-            placeholder="请输入管理员账号"
+            placeholder="输入管理员账号"
             autocomplete="username"
             autocapitalize="none"
             spellcheck="false"
@@ -37,7 +35,7 @@
               id="password"
               name="password"
               type="password"
-              placeholder="请输入密码"
+              placeholder="输入管理密码"
               autocomplete="current-password"
               required
             />
@@ -60,9 +58,27 @@
           </div>
         </div>
         <p role="alert" id="login-error"></p>
-        <button class="primary" id="submit" type="submit">登录</button>
+        <button class="primary" id="submit" type="submit">登录控制台</button>
         <noscript>请启用 JavaScript 后再登录。</noscript>
       </form>
+      <footer>
+        <span
+          ><svg
+            aria-hidden="true"
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+          >
+            <path d="M12 2 3.5 5v6q0 7 8.5 11 8.5-4 8.5-11V5Z" />
+            <path d="m8.5 12 2.3 2.3 4.7-5" /></svg
+          >仅限本机管理</span
+        >YiSuFrp Server · v0.0.3
+      </footer>
     </main>
   </body>
 </html>

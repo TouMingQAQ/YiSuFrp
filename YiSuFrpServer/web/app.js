@@ -4,7 +4,10 @@ let state,
   action,
   busy = false,
   seq = 0;
+let noticeTimer;
 function notice(text, error = false) {
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => ($("notice").hidden = true), error ? 8000 : 4200);
   $("notice").textContent = text;
   $("notice").className = error ? "error" : "";
   $("notice").hidden = false;
@@ -88,6 +91,13 @@ $("route-form").onsubmit = async (e) => {
     await refresh();
   }
 };
+function badge(cell, state) {
+  const label = document.createElement("span");
+  label.className = "tag";
+  label.dataset.state = state;
+  label.textContent = cell.textContent;
+  cell.replaceChildren(label);
+}
 function renderRoutes(s) {
   $("routes").replaceChildren();
   $("no-routes").hidden = !!s.mappings.length;
@@ -95,12 +105,16 @@ function renderRoutes(s) {
     const host = m.host.includes(":") ? "[" + m.host + "]" : m.host;
     const r = row("routes", [
       m.name,
-      m.kind + " · " + host + ":" + m.targetPort,
+      host + ":" + m.targetPort,
       m.localPort,
       m.enabled ? statusLabels[m.status] : "已停用",
       "",
     ]);
-    if (m.status === "ready") r.cells[3].className = "active";
+    const kind = document.createElement("span");
+    kind.className = "protocol";
+    kind.textContent = m.kind;
+    r.cells[1].prepend(kind);
+    badge(r.cells[3], m.enabled ? m.status : "disabled");
     for (const [text, fn] of [
       ["编辑", () => editRoute(m)],
       [m.enabled ? "停用" : "启用", () => show("toggle", m)],
@@ -145,6 +159,8 @@ $("listen-toggle").onclick = () => {
   const listen = enable ? "0.0.0.0" : "127.0.0.1";
   const cancel = info.actual === listen;
   action = { type: "listen", listen };
+  $("form-error").textContent = "";
+  $("confirm").classList.remove("danger");
   $("heading").textContent = cancel
     ? "撤销待应用的修改"
     : enable
@@ -218,7 +234,7 @@ async function refresh() {
         new Date(a.expires).toLocaleDateString("zh-CN"),
         "",
       ]);
-      if (a.online) r.cells[1].className = "active";
+      badge(r.cells[1], a.online ? "ready" : status === "已过期" ? "error" : "disabled");
       for (const [type, label] of [
         ["edit", "编辑"],
         ["reset", "重置令牌"],
@@ -237,8 +253,11 @@ async function refresh() {
     $("status").textContent = "后台连接中断";
     $("status").parentElement.dataset.state = "error";
     $("new-route").disabled = $("add").disabled = $("pause").disabled = true;
-    $("connections").replaceChildren();
-    $("online").textContent = "—";
+    for (const id of ["connections", "routes", "rows"]) $(id).replaceChildren();
+    for (const id of ["target", "online", "count", "address"]) $(id).textContent = "—";
+    for (const id of ["offline", "no-routes", "empty"]) $(id).hidden = true;
+    $("listen-state").textContent = "未知";
+    $("listen-info").textContent = "等待重新连接管理后台…";
   }
 }
 function show(type, a) {
@@ -253,6 +272,8 @@ function show(type, a) {
     delete: "删除账号",
     pause: state.paused ? "恢复隧道" : "暂停隧道",
   }[type];
+  $("form-error").textContent = "";
+  $("confirm").classList.toggle("danger", ["delete", "remove-mapping", "reset"].includes(type));
   $("heading").textContent = title;
   $("confirm").textContent = type === "edit" ? "保存" : title;
   $("input").hidden = !["create", "edit"].includes(type);
@@ -289,6 +310,7 @@ $("form").onsubmit = async (e) => {
   if (busy) return;
   busy = true;
   ++seq;
+  $("form-error").textContent = "";
   $("confirm").disabled = true;
   const { type, id, paused, item } = action;
   try {
@@ -321,8 +343,8 @@ $("form").onsubmit = async (e) => {
             : "账号已删除",
       );
   } catch (e) {
-    $("modal").close();
-    notice(e.message, true);
+    if ($("modal").open) $("form-error").textContent = e.message;
+    else notice(e.message, true);
   } finally {
     busy = false;
     $("confirm").disabled = false;

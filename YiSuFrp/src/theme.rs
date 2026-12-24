@@ -1,15 +1,99 @@
-use eframe::egui::{self, Color32 as C, Mesh, Rect, Shape, Stroke, TextureHandle, pos2, vec2};
+use eframe::egui::{self, Color32 as C, Frame, RichText as Text, Stroke, TextureHandle, Ui};
 
-pub const INK: C = C::from_rgb(44, 40, 79);
-pub const VIOLET: C = C::from_rgb(105, 81, 206);
-pub const MUTED: C = C::from_rgb(104, 101, 139);
-pub const BORDER: C = C::from_rgb(219, 217, 240);
-pub const PALE: C = C::from_rgb(245, 244, 255);
-pub const RED: C = C::from_rgb(177, 49, 84);
+pub const INK: C = C::from_rgb(41, 41, 66);
+pub const VIOLET: C = C::from_rgb(102, 83, 194);
+pub const MUTED: C = C::from_rgb(102, 107, 134);
+pub const BORDER: C = C::from_rgb(224, 226, 240);
+pub const EDGE: C = C::from_rgb(205, 209, 230);
+pub const PALE: C = C::from_rgb(240, 237, 255);
+pub const SILVER: C = C::from_rgb(245, 246, 251);
+pub const RED: C = C::from_rgb(182, 57, 82);
+pub const BLUE: C = C::from_rgb(35, 99, 145);
+pub const GOLD: C = C::from_rgb(146, 96, 22);
 pub const ICON: &[u8] = include_bytes!("../assets/icon.png");
 
+pub fn configure(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    #[cfg(windows)]
+    let font_paths = {
+        let fonts =
+            std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap_or_default()).join("Fonts");
+        [fonts.join("msyh.ttc"), fonts.join("simhei.ttf")]
+    };
+    #[cfg(not(windows))]
+    let font_paths = [
+        "/System/Library/Fonts/PingFang.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    ];
+    for file in font_paths {
+        if let Ok(bytes) = std::fs::read(file) {
+            fonts
+                .font_data
+                .insert("cjk".into(), egui::FontData::from_owned(bytes).into());
+            for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+                fonts.families.get_mut(&family).unwrap().push("cjk".into());
+            }
+            break;
+        }
+    }
+    let mut bold = Vec::new();
+    #[cfg(windows)]
+    for file in ["segoeuib.ttf", "msyhbd.ttc"] {
+        let path = std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap_or_default())
+            .join("Fonts")
+            .join(file);
+        if let Ok(data) = std::fs::read(path) {
+            fonts
+                .font_data
+                .insert(file.into(), egui::FontData::from_owned(data).into());
+            bold.push(file.to_string());
+        }
+    }
+    bold.extend_from_slice(&fonts.families[&egui::FontFamily::Proportional]);
+    fonts
+        .families
+        .insert(egui::FontFamily::Name("bold".into()), bold);
+    ctx.set_fonts(fonts);
+    ctx.set_theme(egui::Theme::Light);
+    let mut style = (*ctx.style()).clone();
+    style.visuals = egui::Visuals::light();
+    style.visuals.override_text_color = Some(INK);
+    style.visuals.hyperlink_color = VIOLET;
+    style.visuals.selection.bg_fill = C::from_rgb(209, 229, 255);
+    style.visuals.extreme_bg_color = C::WHITE;
+    style.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1_f32, BORDER);
+    style.visuals.widgets.inactive.weak_bg_fill = C::WHITE;
+    style.visuals.selection.stroke = Stroke::new(1_f32, VIOLET);
+    style.visuals.widgets.inactive.bg_stroke = Stroke::new(1_f32, EDGE);
+    style.visuals.widgets.hovered.bg_stroke = Stroke::new(1_f32, VIOLET);
+    style.visuals.widgets.hovered.weak_bg_fill = PALE;
+    for w in [
+        &mut style.visuals.widgets.inactive,
+        &mut style.visuals.widgets.hovered,
+        &mut style.visuals.widgets.active,
+    ] {
+        w.corner_radius = 9.into();
+    }
+    style.spacing.item_spacing = egui::vec2(10., 8.);
+    style.spacing.button_padding = egui::vec2(12., 7.);
+    style
+        .text_styles
+        .insert(egui::TextStyle::Body, egui::FontId::proportional(14.));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Button, egui::FontId::proportional(14.));
+    ctx.set_style_of(egui::Theme::Light, style);
+}
+
+pub fn emphasis(label: &str, size: f32) -> Text {
+    Text::new(label)
+        .family(egui::FontFamily::Name("bold".into()))
+        .size(size)
+        .color(INK)
+}
+
 pub fn texture(ctx: &egui::Context, name: &str, png: &[u8]) -> TextureHandle {
-    let img = eframe::icon_data::from_png_bytes(png).expect("embedded YiSu artwork");
+    let img = eframe::icon_data::from_png_bytes(png).expect("embedded YiSu icon");
     let data = egui::ColorImage::from_rgba_unmultiplied(
         [img.width as usize, img.height as usize],
         &img.rgba,
@@ -21,62 +105,74 @@ pub fn texture(ctx: &egui::Context, name: &str, png: &[u8]) -> TextureHandle {
     )
 }
 
-pub fn backdrop(ui: &egui::Ui, art: &TextureHandle, area: Rect) {
-    let painter = ui.painter();
-    let r = ui.max_rect();
-    let mut mesh = Mesh::default();
-    for (p, color) in [
-        (r.left_top(), C::from_rgb(245, 241, 255)),
-        (r.right_top(), C::from_rgb(189, 185, 252)),
-        (r.right_bottom(), C::from_rgb(193, 224, 255)),
-        (r.left_bottom(), C::from_rgb(224, 220, 253)),
-    ] {
-        mesh.colored_vertex(p, color);
-    }
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
-    painter.add(mesh);
-    let width = (area.width() * 1.29).min(area.height() * 0.97);
-    let size = vec2(width, width * art.aspect_ratio().recip());
-    let top = area.bottom() - (area.height() * 0.94).min(size.y - 1.);
-    let center = pos2(area.center().x - width * 0.01, top + width * 0.47);
-    for (radius, alpha) in [(0.39, 170), (0.41, 110), (0.55, 85)] {
-        painter.circle_stroke(
-            center,
-            width * radius,
-            Stroke::new(1_f32, C::from_white_alpha(alpha)),
-        );
-    }
-    painter.circle_filled(center, width * 0.39, C::from_white_alpha(48));
-    for (x, y, s) in [
-        (0.09, 0.14, 8.),
-        (0.14, 0.20, 3.),
-        (0.68, 0.12, 5.),
-        (0.86, 0.29, 10.),
-        (0.81, 0.33, 4.),
-        (0.94, 0.56, 6.),
-        (0.07, 0.63, 6.),
-        (0.15, 0.85, 10.),
-    ] {
-        let p = area.min + area.size() * vec2(x, y);
-        for (dx, dy) in [(s * 0.7, s * 0.2), (s * 0.16, s)] {
-            painter.add(Shape::convex_polygon(
-                vec![
-                    p + vec2(-dx, 0.),
-                    p + vec2(0., -dy),
-                    p + vec2(dx, 0.),
-                    p + vec2(0., dy),
-                ],
-                C::WHITE,
-                Stroke::NONE,
-            ));
-        }
-    }
-    let dest = Rect::from_min_size(pos2(area.center().x - width * 0.392, top), size);
-    painter.image(
-        art.id(),
-        dest,
-        Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
-        C::WHITE,
-    );
+pub fn card() -> Frame {
+    Frame::new()
+        .fill(C::WHITE)
+        .stroke(Stroke::new(1_f32, BORDER))
+        .corner_radius(16)
+}
+
+pub fn badge(ui: &mut Ui, label: &str, color: C) -> egui::Response {
+    let fill = match color {
+        BLUE => C::from_rgb(230, 244, 255),
+        GOLD => C::from_rgb(255, 244, 217),
+        RED => C::from_rgb(255, 237, 241),
+        VIOLET => PALE,
+        _ => C::from_rgb(239, 240, 246),
+    };
+    let dot = color != VIOLET;
+    Frame::new()
+        .fill(fill)
+        .corner_radius(if dot { 14 } else { 6 })
+        .inner_margin(egui::Margin::symmetric(9, 4))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.;
+                let rtl = ui.layout().prefer_right_to_left();
+                if rtl {
+                    ui.label(Text::new(label).size(13.).color(color));
+                }
+                if dot {
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(7., 7.), egui::Sense::hover());
+                    ui.painter().circle_filled(
+                        r.center(),
+                        3.5,
+                        if color == BLUE {
+                            C::from_rgb(69, 153, 212)
+                        } else {
+                            color
+                        },
+                    );
+                }
+                if !rtl {
+                    ui.label(Text::new(label).size(13.).color(color));
+                }
+            });
+        })
+        .response
+}
+
+pub fn security(ui: &mut Ui) {
+    ui.spacing_mut().item_spacing.x = 6.;
+    let (r, _) = ui.allocate_exact_size(egui::vec2(16., 16.), egui::Sense::hover());
+    let p = |x, y| r.min + egui::vec2(x, y);
+    let line = Stroke::new(1.4_f32, C::from_rgb(181, 133, 56));
+    ui.painter().add(egui::Shape::closed_line(
+        vec![
+            p(8., 1.),
+            p(14., 3.),
+            p(13., 10.),
+            p(11., 13.),
+            p(8., 15.),
+            p(5., 13.),
+            p(3., 10.),
+            p(2., 3.),
+        ],
+        line,
+    ));
+    ui.painter().add(egui::Shape::line(
+        vec![p(5., 7.), p(7., 9.5), p(11., 5.5)],
+        line,
+    ));
+    ui.label(Text::new("STCP · 双向 TLS").size(13.).color(MUTED));
 }

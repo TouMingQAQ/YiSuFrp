@@ -19,8 +19,8 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title(concat!("YiSuFrp ", env!("CARGO_PKG_VERSION")))
             .with_icon(eframe::icon_data::from_png_bytes(ICON).expect("YiSu icon"))
-            .with_inner_size([780., 484.])
-            .with_min_inner_size([670., 460.])
+            .with_inner_size([544., 536.])
+            .with_min_inner_size([500., 500.])
             .with_drag_and_drop(true),
         ..Default::default()
     };
@@ -29,63 +29,12 @@ fn main() -> eframe::Result {
         opts,
         Box::new(|cc| {
             let ctx = &cc.egui_ctx;
-            let mut fonts = egui::FontDefinitions::default();
-            #[cfg(windows)]
-            let font_paths = {
-                let fonts =
-                    std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap_or_default())
-                        .join("Fonts");
-                [fonts.join("msyh.ttc"), fonts.join("simhei.ttf")]
-            };
-            #[cfg(not(windows))]
-            let font_paths = [
-                "/System/Library/Fonts/PingFang.ttc",
-                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-            ];
-            for file in font_paths {
-                if let Ok(bytes) = std::fs::read(file) {
-                    fonts
-                        .font_data
-                        .insert("cjk".into(), egui::FontData::from_owned(bytes).into());
-                    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-                        fonts.families.get_mut(&family).unwrap().push("cjk".into());
-                    }
-                    break;
-                }
-            }
-            ctx.set_fonts(fonts);
-            ctx.set_theme(egui::Theme::Light);
-            let mut style = (*ctx.style()).clone();
-            style.visuals = egui::Visuals::light();
-            style.visuals.override_text_color = Some(INK);
-            style.visuals.hyperlink_color = VIOLET;
-            style.visuals.selection.bg_fill = C::from_rgb(207, 198, 255);
-            style.visuals.selection.stroke = Stroke::new(1_f32, VIOLET);
-            style.visuals.widgets.inactive.bg_stroke = Stroke::new(1_f32, BORDER);
-            style.visuals.widgets.hovered.bg_stroke = Stroke::new(1_f32, VIOLET);
-            style.visuals.widgets.hovered.weak_bg_fill = PALE;
-            for w in [
-                &mut style.visuals.widgets.inactive,
-                &mut style.visuals.widgets.hovered,
-                &mut style.visuals.widgets.active,
-            ] {
-                w.corner_radius = 9.into();
-            }
-            style.spacing.item_spacing = egui::vec2(10., 8.);
-            style.spacing.button_padding = egui::vec2(14., 8.);
-            style
-                .text_styles
-                .insert(egui::TextStyle::Body, egui::FontId::proportional(14.));
-            style
-                .text_styles
-                .insert(egui::TextStyle::Button, egui::FontId::proportional(14.));
-            ctx.set_style_of(egui::Theme::Light, style);
+            theme::configure(ctx);
             let mut app = App {
                 server: "127.0.0.1:7000".into(),
                 #[cfg(windows)]
                 tray: windows::Tray::create(cc),
                 icon: theme::texture(ctx, "icon", ICON),
-                portrait: theme::texture(ctx, "client", include_bytes!("../assets/client.png")),
                 profile: None,
                 session: None,
                 pending: None,
@@ -105,7 +54,6 @@ fn main() -> eframe::Result {
 
 struct App {
     icon: egui::TextureHandle,
-    portrait: egui::TextureHandle,
     profile: Option<Profile>,
     session: Option<Session>,
     pending: Option<Receiver<Result<Session, &'static str>>>,
@@ -120,17 +68,142 @@ struct App {
     checking: Option<Receiver<Result<String, &'static str>>>,
 }
 fn button(s: &str) -> Button<'static> {
-    Button::new(Text::new(s.to_owned()).color(VIOLET))
-        .corner_radius(8)
-        .fill(C::WHITE)
-        .stroke(Stroke::new(1_f32, BORDER))
+    Button::new(Text::new(s.to_owned()).color(VIOLET)).corner_radius(8)
 }
 fn primary(s: &str) -> Button<'static> {
-    Button::new(Text::new(s.to_owned()).strong().color(C::WHITE))
+    Button::new(emphasis(s, 14.).color(C::WHITE))
         .corner_radius(8)
         .fill(VIOLET)
         .stroke(Stroke::NONE)
 }
+enum MappingAction {
+    Set(bool),
+    ChoosePort,
+    Copy,
+    Open,
+    Check,
+}
+
+fn mapping_title(ui: &mut egui::Ui, r: &account::Route, width: f32) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, 44.),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing.y = 4.;
+            ui.add(egui::Label::new(emphasis(&r.mapping.name, 15.)).truncate())
+                .on_hover_text(&r.mapping.name);
+            let caption = if r.mapping.target_port == 0 {
+                "旧版配置".to_owned()
+            } else {
+                format!(
+                    "{}   ·   目标端口 {}",
+                    r.mapping.kind, r.mapping.target_port
+                )
+            };
+            ui.label(Text::new(caption).size(13.).color(MUTED));
+        },
+    );
+}
+
+fn mapping_row(ui: &mut egui::Ui, r: &mut account::Route, checking: bool) -> Option<MappingAction> {
+    let mut action = None;
+    let (short, color) = if r.error.is_some() {
+        ("异常", RED)
+    } else if !r.enabled() {
+        ("已停用", MUTED)
+    } else if r.mapping.status == "error" {
+        ("服务异常", RED)
+    } else if r.ready() {
+        ("已监听", BLUE)
+    } else {
+        ("连接中", GOLD)
+    };
+    card()
+        .inner_margin(egui::Margin::symmetric(18, 14))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let wide = ui.available_width() >= 700.;
+            if !wide {
+                ui.horizontal(|ui| {
+                    mapping_title(ui, r, ui.available_width() - 108.);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        badge(ui, short, color).on_hover_text(r.status());
+                    });
+                });
+            }
+            ui.horizontal(|ui| {
+                if wide {
+                    // Reserve space for the status, address and the longest set of actions.
+                    mapping_title(ui, r, ui.available_width() - 526.);
+                    ui.allocate_ui(egui::vec2(94., 28.), |ui| {
+                        ui.set_width(94.);
+                        badge(ui, short, color).on_hover_text(r.status());
+                    });
+                }
+                ui.spacing_mut().item_spacing.x = 4.;
+                ui.label(Text::new("127.0.0.1:").monospace().size(14.).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut r.draft)
+                        .font(egui::FontId::monospace(14.))
+                        .char_limit(5)
+                        .desired_width(51.)
+                        .margin(egui::Margin::symmetric(8, 7)),
+                )
+                .on_hover_text("本地端口范围为 1024 至 65535");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x =
+                        if ui.available_width() < 230. { 7. } else { 14. };
+                    if ui
+                        .add(button(if r.enabled() { "停用" } else { "启用" }))
+                        .clicked()
+                    {
+                        action = Some(MappingAction::Set(!r.enabled()));
+                    }
+                    if r.dirty() && ui.add(primary("应用")).clicked() {
+                        action = Some(MappingAction::Set(true));
+                    }
+                    if r.error.is_some() {
+                        if ui.link("重试").clicked() {
+                            action = Some(MappingAction::Set(true));
+                        }
+                        if ui.link("换端口").clicked() {
+                            action = Some(MappingAction::ChoosePort);
+                        }
+                    } else if r.ready() {
+                        if ui.link("复制").on_hover_text("复制本地访问地址").clicked() {
+                            action = Some(MappingAction::Copy);
+                        }
+                        if r.mapping.kind == "HTTP" && ui.link("打开").clicked() {
+                            action = Some(MappingAction::Open);
+                        }
+                        let hint = if r.mapping.kind == "HTTP" {
+                            "通过本地端口检测 HTTP 服务"
+                        } else {
+                            "从服务端检测 TCP 目标端口"
+                        };
+                        if ui
+                            .add_enabled(!checking, egui::Link::new("检测"))
+                            .on_hover_text(hint)
+                            .clicked()
+                        {
+                            action = Some(MappingAction::Check);
+                        }
+                    }
+                });
+            });
+            if let Some(error) = r.error {
+                ui.colored_label(RED, error);
+            } else if r.dirty() && r.ready() {
+                ui.colored_label(
+                    GOLD,
+                    format!("当前监听 127.0.0.1:{}，点击「应用」切换端口", r.port()),
+                );
+            }
+        });
+    action
+}
+
 impl App {
     fn busy(&self) -> bool {
         self.pending.is_some() || self.session.is_some()
@@ -185,9 +258,9 @@ impl App {
             match r {
                 Ok(s) => {
                     self.session = Some(s);
-                    if ctx.content_rect().width() < 920. {
+                    if ctx.content_rect().width() < 780. {
                         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
-                            960., 650.,
+                            920., 630.,
                         )));
                     }
                 }
@@ -214,10 +287,14 @@ impl App {
         let s = self.session.as_mut().unwrap();
         let mut outcome = None;
         ui.horizontal(|ui| {
-            ui.label(Text::new("端口映射").size(17.).color(INK));
+            ui.label(emphasis("端口映射", 18.));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 for (on, title) in [(false, "全部停用"), (true, "全部启用")] {
-                    if ui.add(button(title)).clicked() {
+                    if ui
+                        .add_enabled(!s.routes.is_empty(), button(title))
+                        .clicked()
+                    {
+                        outcome = Some(("", false));
                         for i in 0..s.routes.len() {
                             if let Err(e) = s.set(i, on) {
                                 outcome = Some((e, true))
@@ -230,197 +307,78 @@ impl App {
         if s.save_error {
             ui.colored_label(RED, "无法保存端口偏好，请检查本机目录权限");
         }
-        let list_height = (ui.available_height() - 96.).max(86.);
+        let list_height = (ui.available_height() - 46.).max(110.);
         egui::ScrollArea::vertical()
             .id_salt("mappings")
             .max_height(list_height)
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 if s.routes.is_empty() {
-                    ui.add_space(25.);
-                    ui.vertical_centered(|ui| {
-                        ui.label(
-                            Text::new("暂无可用映射，请联系管理员授权或启用服务").color(MUTED),
-                        );
+                    card().inner_margin(28).show(ui, |ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.label(Text::new("暂无可用映射").size(16.));
+                            ui.colored_label(MUTED, "请联系管理员授权或启用服务");
+                        });
                     });
                 }
                 for i in 0..s.routes.len() {
-                    let mut toggle = None;
-                    let mut choose = false;
-                    let mut probe = false;
                     let r = &mut s.routes[i];
-                    ui.push_id(r.mapping.id.clone(), |ui| {
-                        let color = if r.error.is_some() || r.mapping.status == "error" {
-                            RED
-                        } else if r.ready() {
-                            C::from_rgb(19, 122, 108)
-                        } else {
-                            MUTED
-                        };
-                        let status = if r.ready() && r.dirty() {
-                            format!("已监听 {}，点击应用切换端口", r.port())
-                        } else {
-                            r.status().to_owned()
-                        };
-
-                        Frame::new()
-                            .fill(C::WHITE)
-                            .stroke(Stroke::new(1_f32, BORDER))
-                            .corner_radius(12)
-                            .inner_margin(10)
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.horizontal(|ui| {
-                                    let caption = if r.mapping.target_port == 0 {
-                                        "旧版配置".to_string()
-                                    } else {
-                                        format!(
-                                            "{}  ·  目标 {}",
-                                            r.mapping.kind, r.mapping.target_port
-                                        )
-                                    };
-                                    ui.allocate_ui_with_layout(
-                                        egui::vec2(ui.available_width() - 212., 20.),
-                                        egui::Layout::left_to_right(egui::Align::Center),
-                                        |ui| {
-                                            ui.add(
-                                                egui::Label::new(
-                                                    Text::new(&r.mapping.name).size(16.).color(INK),
-                                                )
-                                                .truncate(),
-                                            )
-                                            .on_hover_text(&r.mapping.name);
-                                        },
-                                    );
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            let short = if r.error.is_some() {
-                                                "异常"
-                                            } else if r.ready() {
-                                                "已监听"
-                                            } else if !r.enabled() {
-                                                "已停用"
-                                            } else if r.mapping.status == "error" {
-                                                "服务异常"
-                                            } else {
-                                                "连接中"
-                                            };
-                                            ui.label(Text::new(short).size(13.).color(color))
-                                                .on_hover_text(&status);
-                                            ui.label(Text::new(caption).size(13.).color(MUTED));
-                                        },
-                                    );
-                                });
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.spacing_mut().item_spacing.x =
-                                        if ui.available_width() > 470. { 14. } else { 6. };
-                                    ui.label(Text::new("127.0.0.1 :").monospace().color(MUTED));
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut r.draft)
-                                            .char_limit(5)
-                                            .desired_width(52.)
-                                            .margin(egui::Margin::symmetric(6, 5)),
-                                    );
-                                    if r.dirty() && ui.add(primary("应用")).clicked() {
-                                        toggle = Some(true)
-                                    }
-                                    if ui
-                                        .add(button(if r.enabled() { "停用" } else { "启用" }))
-                                        .clicked()
-                                    {
-                                        toggle = Some(!r.enabled())
-                                    }
-                                    if r.error.is_some() {
-                                        if ui.add(button("重试")).clicked() {
-                                            toggle = Some(true)
-                                        }
-                                        if ui.add(button("换端口")).clicked() {
-                                            choose = true
-                                        }
-                                    }
-                                    if r.ready() {
-                                        let address = format!("127.0.0.1:{}", r.port());
-                                        let http = r.mapping.kind == "HTTP";
-                                        let url = if http {
-                                            format!("http://{address}/")
-                                        } else {
-                                            address
-                                        };
-                                        if ui.link("复制").clicked() {
-                                            ui.ctx().copy_text(url.clone());
-                                            outcome = Some(("已复制本地地址", false))
-                                        }
-                                        if !http
-                                            && ui
-                                                .link("检测")
-                                                .on_hover_text("从服务端检测 TCP 目标端口")
-                                                .clicked()
-                                            && self.checking.is_none()
-                                        {
-                                            probe = true
-                                        }
-                                        if http {
-                                            if ui.link("打开").clicked()
-                                                && webbrowser::open(&url).is_err()
-                                            {
-                                                outcome = Some(("打开失败，请复制地址", true))
-                                            }
-                                            if ui.link("检测").clicked() && self.checking.is_none()
-                                            {
-                                                let port = r.port();
-                                                let (tx, rx) = mpsc::channel();
-                                                self.checking = Some(rx);
-                                                outcome = Some(("正在检测…", false));
-                                                std::thread::spawn(move || {
-                                                    let _ = tx.send(
-                                                        tunnel::check(port)
-                                                            .map(|v| format!("{port} · {v}")),
-                                                    );
-                                                });
-                                            }
-                                        }
-                                    }
-                                });
-                                if r.error.is_some() || r.dirty() && r.ready() {
-                                    ui.label(Text::new(status).size(13.).color(color));
-                                }
+                    let action = ui
+                        .push_id(r.mapping.id.clone(), |ui| {
+                            mapping_row(ui, r, self.checking.is_some())
+                        })
+                        .inner;
+                    let Some(action) = action else { continue };
+                    let port = r.port();
+                    let http = r.mapping.kind == "HTTP";
+                    let result = match action {
+                        MappingAction::Set(on) => s.set(i, on).map(|_| ""),
+                        MappingAction::ChoosePort => s.choose_port(i).map(|_| ""),
+                        MappingAction::Copy => {
+                            let address = format!("127.0.0.1:{port}");
+                            ui.ctx().copy_text(if http {
+                                format!("http://{address}/")
+                            } else {
+                                address
                             });
+                            Ok("已复制本地地址")
+                        }
+                        MappingAction::Open => {
+                            webbrowser::open(&format!("http://127.0.0.1:{port}/"))
+                                .map(|_| "")
+                                .map_err(|_| "打开失败，请复制地址")
+                        }
+                        MappingAction::Check => {
+                            self.checking = Some(if http {
+                                let (tx, rx) = mpsc::channel();
+                                std::thread::spawn(move || {
+                                    let _ = tx
+                                        .send(tunnel::check(port).map(|v| format!("{port} · {v}")));
+                                });
+                                rx
+                            } else {
+                                s.check_tcp(i)
+                            });
+                            Ok("正在检测…")
+                        }
+                    };
+                    outcome = Some(match result {
+                        Ok(msg) => (msg, false),
+                        Err(e) => (e, true),
                     });
-                    if probe {
-                        self.checking = Some(s.check_tcp(i));
-                        outcome = Some(("正在检测…", false))
-                    }
-                    if let Some(on) = toggle {
-                        outcome = Some(match s.set(i, on) {
-                            Ok(()) => ("", false),
-                            Err(e) => (e, true),
-                        })
-                    } else if choose {
-                        outcome = Some(match s.choose_port(i) {
-                            Ok(()) => ("", false),
-                            Err(e) => (e, true),
-                        })
-                    }
                 }
             });
         if let Some((msg, error)) = outcome {
             self.say(msg, error)
         }
     }
-    fn show(&mut self, ui: &mut egui::Ui) {
-        let busy = self.busy();
-        let ready = self.session.is_some();
-        let latency = self
-            .session
-            .as_ref()
-            .and_then(|s| s.latency)
-            .map(|d| format!("{:.1} ms", d.as_secs_f64() * 1000.));
+    fn brand(&self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.image((self.icon.id(), egui::vec2(38., 38.)));
-            ui.label(Text::new("YiSuFrp").strong().color(INK).size(25.));
+            ui.image((self.icon.id(), egui::vec2(40., 40.)));
+            ui.label(emphasis("YiSuFrp", 23.));
+            badge(ui, "客户端", VIOLET);
+            #[cfg(windows)]
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                #[cfg(windows)]
                 if let Some(tray) = &self.tray
                     && ui.add(button("收起到托盘")).clicked()
                 {
@@ -428,134 +386,178 @@ impl App {
                 }
             });
         });
-        ui.add_space(12.);
-        Frame::new()
-            .fill(PALE)
-            .corner_radius(13)
-            .inner_margin(14)
+    }
+
+    fn login(&mut self, ui: &mut egui::Ui) {
+        let busy = self.busy();
+        let compact = ui.available_width() < 460.;
+        card()
+            .inner_margin(if compact { 20 } else { 30 })
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
+                self.brand(ui);
+                ui.add_space(18.);
                 ui.horizontal(|ui| {
-                    let (status, color) = if ready {
-                        ("已连接", C::from_rgb(19, 149, 139))
-                    } else if busy {
-                        ("连接中", C::from_rgb(208, 140, 45))
-                    } else {
-                        ("未连接", C::from_rgb(141, 135, 177))
-                    };
-                    let (dot, _) =
-                        ui.allocate_exact_size(egui::vec2(12., 12.), egui::Sense::hover());
-                    ui.painter()
-                        .circle_filled(dot.center(), 7., color.gamma_multiply(0.16));
-                    ui.painter().circle_filled(dot.center(), 4., color);
-                    ui.label(Text::new(status).size(18.).strong().color(INK));
+                    ui.label(emphasis("连接服务器", 22.));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            Text::new(format!(
-                                "延迟   {}",
-                                latency.unwrap_or_else(|| "— ms".into())
-                            ))
-                            .color(MUTED),
-                        )
-                        .on_hover_text("每 3 秒测量一次到服务器的往返时间");
-                    });
-                });
-                if let Some(s) = &self.session {
-                    let n = s.routes.iter().filter(|r| r.ready()).count();
-                    ui.add(
-                        egui::Label::new(
-                            Text::new(format!(
-                                "已监听 {n} / {}   ·   {}   ·   {}",
-                                s.routes.len(),
-                                s.name,
-                                self.server
-                            ))
-                            .color(MUTED),
-                        )
-                        .truncate(),
-                    );
-                } else {
-                    ui.label(
-                        Text::new(if busy {
-                            "正在验证服务器和账号…"
+                        if busy {
+                            badge(ui, "连接中", GOLD);
                         } else {
-                            "STCP   /   双向 TLS"
-                        })
-                        .size(13.)
-                        .color(MUTED),
-                    );
-                }
-            });
-        ui.add_space(12.);
-        if !ready {
-            ui.add_enabled_ui(!busy, |ui| {
-                ui.label("服务器地址");
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut self.server)
-                            .desired_width(f32::INFINITY)
-                            .hint_text("IP 或域名:端口")
-                            .margin(egui::Margin::symmetric(11, 12)),
-                    )
-                    .changed()
-                {
-                    self.profile = None
-                }
-                ui.add_space(7.);
-                ui.horizontal(|ui| {
-                    ui.label("账号令牌");
-                    #[cfg(windows)]
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.link("导入旧配置").clicked()
-                            && let Some(path) = windows::pick()
-                        {
-                            self.import(&path)
+                            badge(ui, "未连接", MUTED);
                         }
                     });
                 });
-                let hint = if self.profile.is_some() {
-                    "已载入旧版设备配置"
+                ui.add_space(12.);
+                let enter = ui
+                    .add_enabled_ui(!busy, |ui| {
+                        ui.label(emphasis("服务器地址", 14.));
+                        let address = ui.add(
+                            egui::TextEdit::singleline(&mut self.server)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("IP 或域名:端口")
+                                .margin(egui::Margin::symmetric(12, 12)),
+                        );
+                        if address.changed() {
+                            self.profile = None;
+                        }
+                        ui.add_space(10.);
+                        ui.horizontal(|ui| {
+                            ui.label(emphasis("账号令牌", 14.));
+                            #[cfg(windows)]
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.link("导入旧配置").clicked()
+                                        && let Some(path) = windows::pick()
+                                    {
+                                        self.import(&path)
+                                    }
+                                },
+                            );
+                        });
+                        let hint = if self.profile.is_some() {
+                            "已载入旧版设备配置"
+                        } else {
+                            "粘贴管理控制台生成的令牌"
+                        };
+                        let token = ui.add(
+                            egui::TextEdit::singleline(&mut self.token)
+                                .desired_width(f32::INFINITY)
+                                .password(true)
+                                .hint_text(Text::new(hint).color(MUTED))
+                                .margin(egui::Margin::symmetric(12, 12)),
+                        );
+                        if token.changed() {
+                            self.profile = None;
+                        }
+                        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if enter && address.lost_focus() {
+                            token.request_focus();
+                        }
+                        enter && token.lost_focus()
+                    })
+                    .inner;
+                ui.add_space(14.);
+                let action = if busy {
+                    button("取消连接")
                 } else {
-                    "粘贴管理后台生成的令牌"
+                    primary("登录并获取映射")
                 };
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut self.token)
-                            .desired_width(f32::INFINITY)
-                            .password(true)
-                            .hint_text(Text::new(hint).color(MUTED))
-                            .margin(egui::Margin::symmetric(11, 12)),
-                    )
-                    .changed()
-                {
-                    self.profile = None
+                if ui.add_sized([ui.available_width(), 44.], action).clicked() || enter {
+                    if busy {
+                        self.disconnect()
+                    } else {
+                        self.connect();
+                        ui.ctx().request_repaint()
+                    }
+                }
+                if self.pending.is_some() {
+                    ui.colored_label(GOLD, "正在验证服务器和账号…");
+                } else if !self.message.is_empty() {
+                    ui.colored_label(if self.error { RED } else { MUTED }, &self.message);
                 }
             });
-        } else {
-            self.mapping_list(ui);
+        ui.add_space(6.);
+        ui.horizontal(|ui| {
+            security(ui);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    Text::new(concat!("YiSuFrp Client · v", env!("CARGO_PKG_VERSION")))
+                        .color(MUTED)
+                        .size(13.),
+                );
+            });
+        });
+    }
+
+    fn dashboard(&mut self, ui: &mut egui::Ui) {
+        self.brand(ui);
+        ui.add_space(10.);
+        let s = self.session.as_ref().unwrap();
+        let n = s.routes.iter().filter(|r| r.ready()).count();
+        let latency = s.latency.map_or_else(
+            || "—".to_owned(),
+            |d| format!("{:.1} ms", d.as_secs_f64() * 1000.),
+        );
+        let disconnect = card()
+            .inner_margin(18)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let disconnect = ui
+                    .horizontal(|ui| {
+                        badge(ui, "已连接", BLUE);
+                        let reserved = 104.;
+                        ui.allocate_ui(egui::vec2(ui.available_width() - reserved, 28.), |ui| {
+                            ui.add(egui::Label::new(emphasis(self.server.trim(), 19.)).truncate())
+                                .on_hover_text(&self.server);
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.add(button("断开连接")).clicked()
+                        })
+                        .inner
+                    })
+                    .inner;
+                ui.horizontal(|ui| {
+                    ui.allocate_ui(
+                        egui::vec2((ui.available_width() - 286.).max(50.), 20.),
+                        |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    Text::new(format!("账号   {}", s.name)).color(MUTED),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(&s.name);
+                        },
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            Text::new(format!("已监听   {n} / {}", s.routes.len())).color(BLUE),
+                        );
+                        ui.separator();
+                        ui.label(Text::new(format!("延迟   {latency}")).color(MUTED))
+                            .on_hover_text("每 3 秒测量一次到服务器的往返时间");
+                    });
+                });
+                disconnect
+            })
+            .inner;
+        if disconnect {
+            self.disconnect();
+            return;
         }
-        ui.add_space(13.);
-        let action = if ready {
-            button("断开连接")
-        } else if busy {
-            button("取消连接")
-        } else {
-            primary("登录并获取映射")
-        };
-        if ui.add_sized([ui.available_width(), 44.], action).clicked() {
-            if busy {
-                self.disconnect()
+        ui.add_space(12.);
+        self.mapping_list(ui);
+        ui.add_space(4.);
+        ui.horizontal_wrapped(|ui| {
+            security(ui);
+            ui.add_space(10.);
+            let (text, color) = if self.message.is_empty() {
+                ("通过 127.0.0.1 和本地端口访问服务", MUTED)
             } else {
-                self.connect();
-                ui.ctx().request_repaint()
-            }
-        }
-        ui.vertical_centered(|ui| {
-            ui.label(Text::new(&self.message).size(13.).color(if self.error {
-                RED
-            } else {
-                MUTED
-            }));
+                (self.message.as_str(), if self.error { RED } else { BLUE })
+            };
+            ui.label(Text::new(text).size(13.).color(color));
         });
     }
 }
@@ -583,39 +585,31 @@ impl eframe::App for App {
             self.import(&p)
         }
         egui::CentralPanel::default()
-            .frame(Frame::NONE)
+            .frame(Frame::NONE.fill(SILVER))
             .show(ctx, |ui| {
                 let screen = ui.max_rect();
                 let connected = self.session.is_some();
-                let width = if connected {
-                    (screen.width() * 0.64).clamp(456., 720.)
+                let width = (screen.width() - 48.).min(if connected { 1060. } else { 464. });
+                let top = if connected {
+                    22.
                 } else {
-                    (screen.width() * 0.54).clamp(390., 480.)
+                    ((screen.height() - 426.) / 2.).max(14.)
                 };
-                let span = (screen.height() * 0.7 + width).max(940.);
-                let left = ((screen.width() - span) * 0.5).max(22.);
-                let height = screen.height().min(if connected { 790. } else { 484. }) - 44.;
-                let card = egui::Rect::from_center_size(
-                    egui::pos2(screen.left() + left + width / 2., screen.center().y),
-                    egui::vec2(width, height),
+                let content = egui::Rect::from_min_size(
+                    egui::pos2(screen.center().x - width / 2., screen.top() + top),
+                    egui::vec2(width, screen.height() - top - 14.),
                 );
-                let art = egui::Rect::from_min_max(
-                    egui::pos2(card.right(), screen.top()),
-                    egui::pos2(screen.right() - left + 22., screen.bottom()),
-                );
-                theme::backdrop(ui, &self.portrait, art);
-                ui.painter().rect_filled(
-                    card.translate(egui::vec2(0., 5.)),
-                    22,
-                    C::from_black_alpha(9),
-                );
-                ui.painter().rect_filled(card, 22, C::from_white_alpha(248));
-                let content = card.shrink2(egui::vec2(26., 20.));
                 ui.scope_builder(egui::UiBuilder::new().max_rect(content), |ui| {
                     egui::ScrollArea::vertical()
                         .id_salt(connected)
                         .auto_shrink([false, false])
-                        .show(ui, |ui| self.show(ui));
+                        .show(ui, |ui| {
+                            if connected {
+                                self.dashboard(ui);
+                            } else {
+                                self.login(ui);
+                            }
+                        });
                 });
             });
     }
