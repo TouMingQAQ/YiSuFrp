@@ -1,0 +1,42 @@
+# Local build outputs and source artwork
+/.build/
+/dist/
+/Art/
+/YiSuFrp/target/
+*.exe
+*.pdb
+*.syso
+*.res
+*.zip
+frp-LICENSE
+
+# Runtime state, credentials and private configuration
+.env
+.env.*
+!.env.example
+data/
+routes/
+state.json
+state.tmp
+admin-password.txt
+ports-*.json
+*.yisufrp.json
+*.key
+*.pem
+*.crt
+*.pfx
+*.p12
+frpc.toml
+frps.toml
+home.toml
+visitor.toml
+
+# Editor and OS files
+.vscode/
+.idea/
+.vs/
+*.log
+*.bak
+*.tmp
+Thumbs.db
+.DS_Store

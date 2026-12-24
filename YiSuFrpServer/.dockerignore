@@ -1,0 +1,11 @@
+*
+!go.mod
+!*.go
+!web/
+!web/index.html
+!web/login.html
+!web/app.js
+!web/login.js
+!web/style.css
+!web/icon.png
+!web/server.webp

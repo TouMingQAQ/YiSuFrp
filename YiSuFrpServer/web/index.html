@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>YiSuFrp · 控制台</title>
+    <link rel="icon" type="image/png" href="/icon.png" />
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/admin/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <nav>
+        <div class="brand"><img src="/icon.png" width="40" height="40" alt="" />YiSuFrp</div>
+        <span>管理控制台</span>
+        <div class="user-menu">
+          <span>admin</span><button id="logout" type="button">退出登录</button>
+        </div>
+      </nav>
+    </header>
+    <main>
+      <div class="title">
+        <div>
+          <h1>服务概览</h1>
+          <p id="updated" aria-live="polite">正在读取运行状态…</p>
+        </div>
+        <button id="reload">
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            width="20"
+            height="20"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+          >
+            <path d="M20 10a8 8 0 1 0-.5 6M20 4v6h-6" /></svg
+          >刷新状态
+        </button>
+      </div>
+      <section class="overview sky">
+        <div class="hero"><img class="portrait" src="/server.webp" alt="" /></div>
+        <div class="stats">
+          <div class="summary">
+            <div>
+              <div class="tag"><i></i><span id="status">读取中</span></div>
+              <h2 id="address">—</h2>
+            </div>
+            <button id="pause" disabled>暂停隧道</button>
+          </div>
+          <div class="metrics">
+            <div><label>运行映射 / 总数</label><strong id="target">—</strong></div>
+            <div><label>在线会话</label><strong id="online">—</strong></div>
+            <div><label>账号总数</label><strong id="count">—</strong></div>
+          </div>
+        </div>
+      </section>
+      <section class="access-bar">
+        <div>
+          <h2>外部连接 <span id="listen-state" aria-live="polite">读取中</span></h2>
+          <p id="listen-info"></p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-label="允许外部连接"
+          aria-checked="false"
+          id="listen-toggle"
+          disabled
+        >
+          <span></span>
+        </button>
+      </section>
+      <div id="notice" role="status" hidden></div>
+      <section class="devices">
+        <div class="title">
+          <div>
+            <h2>
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                width="20"
+                height="20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+              >
+                <path d="M3 7h17m-5-5 5 5-5 5M21 17H4m5-5-5 5 5 5" /></svg
+              >端口映射
+            </h2>
+            <p>在账号管理中分配访问权限</p>
+          </div>
+          <button class="primary" id="new-route" disabled>＋ 添加映射</button>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>服务名称</th>
+                <th>服务端目标</th>
+                <th>建议本地端口</th>
+                <th>状态</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="routes"></tbody>
+          </table>
+        </div>
+        <p id="no-routes" class="empty" hidden>尚未添加端口映射</p>
+      </section>
+      <section class="devices">
+        <div class="title">
+          <div>
+            <h2>
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                width="20"
+                height="20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linejoin="round"
+                stroke-linecap="round"
+              >
+                <rect x="3" y="4" width="18" height="13" rx="2" />
+                <path d="M8 21h8m-4-4v4M7 11h2l2-3 2 6 2-3h2" /></svg
+              >在线连接
+            </h2>
+            <p>来源地址由服务器记录，每 3 秒更新</p>
+          </div>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>账号</th>
+                <th>使用中的映射</th>
+                <th>来源 IP</th>
+                <th>来源端口</th>
+                <th>连接时间</th>
+                <th>已连接</th>
+              </tr>
+            </thead>
+            <tbody id="connections"></tbody>
+          </table>
+        </div>
+        <p id="offline" class="empty" hidden>暂无在线连接</p>
+      </section>
+      <section class="devices">
+        <div class="title">
+          <h2>
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              width="20"
+              height="20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+            >
+              <circle cx="9" cy="8" r="3.5" />
+              <path
+                d="M2 20a7 7 0 0 1 14 0M16 5a3.5 3.5 0 0 1 0 6.5m1 3a6.5 6.5 0 0 1 5 5.5"
+              /></svg
+            >账号管理
+          </h2>
+          <button class="primary" id="add" disabled>＋ 添加账号</button>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>账号名称</th>
+                <th>状态</th>
+                <th>已授权映射</th>
+                <th>凭据有效期至</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <p id="empty" class="empty" hidden>添加账号后即可生成专属令牌</p>
+      </section>
+      <footer>YiSuFrp Server · 0.0.3 <span>STCP · 双向 TLS</span></footer>
+    </main>
+    <dialog id="modal">
+      <form id="form">
+        <h2 id="heading"></h2>
+        <div id="input">
+          <label for="name">账号名称</label
+          ><input maxlength="32" id="name" placeholder="输入账号名称" autocomplete="off" />
+        </div>
+        <fieldset id="access" hidden>
+          <legend>允许访问的映射</legend>
+          <div id="grants"></div>
+        </fieldset>
+        <p id="warning"></p>
+        <div class="actions">
+          <button id="cancel" type="button">取消</button
+          ><button id="confirm" class="primary">确定</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="route-dialog">
+      <form id="route-form">
+        <h2 id="route-title">添加映射</h2>
+        <div class="route-fields">
+          <label
+            >服务名称<input id="route-name" maxlength="32" placeholder="例如 文档中心" required
+          /></label>
+          <label
+            >类型<select id="route-kind">
+              <option>HTTP</option>
+              <option>TCP</option>
+            </select></label
+          >
+          <label
+            >服务端目标地址<input
+              id="route-host"
+              maxlength="253"
+              placeholder="host.docker.internal"
+              required
+          /></label>
+          <label
+            >目标端口<input type="number" id="route-target" min="1" max="65535" required
+          /></label>
+          <label
+            >建议本地端口<input type="number" id="route-local" min="1024" max="65535" required
+          /></label>
+          <label class="check"><input type="checkbox" id="route-enabled" />启用映射</label>
+        </div>
+        <p>
+          Docker 中的 127.0.0.1 指容器自身。访问宿主机可填写
+          host.docker.internal，访问同一网络的容器可填写服务名。
+        </p>
+        <p id="route-error" role="alert"></p>
+        <div class="actions">
+          <button type="button" id="route-cancel">取消</button
+          ><button id="route-save" class="primary">保存映射</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="issued">
+      <h2>账号令牌已生成</h2>
+      <p>仅显示一次。请将令牌安全地交给对应用户。</p>
+      <textarea aria-label="账号令牌" id="token" rows="4" readonly></textarea>
+      <div class="actions">
+        <button id="done">关闭</button><button id="copy" class="primary">复制令牌</button>
+      </div>
+    </dialog>
+  </body>
+</html>

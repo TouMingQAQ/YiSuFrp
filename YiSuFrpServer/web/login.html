@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>登录管理后台 · YiSuFrp</title>
+    <link rel="icon" type="image/png" href="/icon.png" />
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/login.js"></script>
+  </head>
+  <body class="login-page">
+    <main class="login-shell">
+      <div class="login-visual sky">
+        <div class="brand"><img src="/icon.png" width="40" height="40" alt="" />YiSuFrp</div>
+        <img class="portrait" src="/server.webp" alt="" />
+      </div>
+      <form id="login" method="post" action="/admin/login">
+        <div class="edition">YiSuFrp Server <span>v0.0.3</span></div>
+        <h1>登录管理后台</h1>
+        <div class="field">
+          <label for="username">账号</label>
+          <input
+            id="username"
+            name="username"
+            placeholder="请输入管理员账号"
+            autocomplete="username"
+            autocapitalize="none"
+            spellcheck="false"
+            required
+            autofocus
+          />
+        </div>
+        <div class="field">
+          <label for="password">密码</label>
+          <div class="password-box">
+            <input
+              id="password"
+              name="password"
+              type="password"
+              placeholder="请输入密码"
+              autocomplete="current-password"
+              required
+            />
+            <button type="button" id="reveal" aria-label="显示密码" aria-pressed="false">
+              <svg
+                width="21"
+                height="21"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                aria-hidden="true"
+              >
+                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+                <circle cx="12" cy="12" r="3" />
+                <path class="slash" d="M4 4 20 20" />
+              </svg>
+            </button>
+          </div>
+        </div>
+        <p role="alert" id="login-error"></p>
+        <button class="primary" id="submit" type="submit">登录</button>
+        <noscript>请启用 JavaScript 后再登录。</noscript>
+      </form>
+    </main>
+  </body>
+</html>

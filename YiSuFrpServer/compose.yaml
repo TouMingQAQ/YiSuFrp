@@ -1,0 +1,23 @@
+services:
+  yisufrp:
+    build: .
+    image: yisufrp-server:0.0.3
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${ADMIN_PORT:-7400}:7400"
+      - "${FRP_LISTEN:-127.0.0.1}:${YISU_PORT:-7000}:${YISU_PORT:-7000}"
+    environment:
+      YISU_PUBLISHED_BIND: ${FRP_LISTEN:-127.0.0.1}
+      YISU_HOST: ${YISU_HOST:-127.0.0.1}
+      YISU_PORT: ${YISU_PORT:-7000}
+      YISU_TARGET: ${YISU_TARGET:-}
+      YISU_PASSWORD: ${YISU_PASSWORD:?请在 .env 中设置至少 12 字节的管理密码}
+    volumes:
+      - state:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  state:
