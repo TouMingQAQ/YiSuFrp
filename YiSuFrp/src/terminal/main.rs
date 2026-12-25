@@ -45,6 +45,7 @@ fn run() -> Result<()> {
             yisufrp-tui login 地址[:端口]  从标准输入读取令牌，验证后保存\n\
             yisufrp-tui run             使用已保存的登录信息持续运行并自动重连\n\
             yisufrp-tui run --lan IPv4  指定本机网卡，0.0.0.0 表示所有网卡（同网段免令牌）\n\
+            yisufrp-tui run --lan 0.0.0.0 --lan-from 192.168.1.0/24  仅允许指定私有来源网段（可用逗号分隔）\n\
             yisufrp-tui networks        列出可共享的本机局域网地址\n\
             yisufrp-tui list            查看授权映射和服务端建议端口，不启动转发\n\
             yisufrp-tui logout          清除终端版的登录信息\n\
@@ -59,8 +60,8 @@ fn run() -> Result<()> {
     }
     if !matches!(
         (cmd, args.len()),
-        ("tui", 0 | 1) | ("run" | "list" | "logout" | "networks", 1) | ("login", 2)
-    ) && !(cmd == "run" && args.len() == 3 && args[1] == "--lan")
+        ("tui", 0 | 1) | ("list" | "logout" | "networks", 1) | ("login", 2)
+    ) && cmd != "run"
     {
         return Err("参数错误，请使用 --help 查看用法。令牌只从标准输入读取。".into());
     }
@@ -70,6 +71,11 @@ fn run() -> Result<()> {
         }
         return Ok(());
     }
+    let run_lan = if cmd == "run" {
+        run_scope(&args[1..])?
+    } else {
+        None
+    };
     let store = Store::current()?;
     if cmd == "list" {
         let login = saved(&store)?;
@@ -107,20 +113,7 @@ fn run() -> Result<()> {
         }
         "run" => {
             let mut client = Client::new(saved(&store)?);
-            if let Some(address) = args.get(2) {
-                let ip = address
-                    .parse::<std::net::Ipv4Addr>()
-                    .map_err(|_| "--lan 需要本机局域网 IPv4 地址")?;
-                let network = lan::choices()?
-                    .into_iter()
-                    .find(|net| net.bind_ip() == ip)
-                    .ok_or("未找到该局域网地址，请使用 networks 查看可用地址")?;
-                eprintln!(
-                    "局域网共享 · {} · 同网段设备无需令牌即可访问已启用的映射",
-                    network.label()
-                );
-                client.run_lan = Some(network);
-            }
+            client.run_lan = run_lan;
             client.connect(true);
             let mut previous = String::new();
             while !STOP.load(Ordering::Relaxed) {
@@ -136,6 +129,33 @@ fn run() -> Result<()> {
         _ => ui::run(&store)?,
     }
     Ok(())
+}
+
+fn run_scope(args: &[String]) -> Result<Option<lan::Scope>> {
+    let (address, sources) = match args {
+        [] => return Ok(None),
+        [flag, address] if flag == "--lan" => (address, None),
+        [flag, address, from, value] if flag == "--lan" && from == "--lan-from" => {
+            (address, Some(value))
+        }
+        _ => return Err("用法：run [--lan IPv4 [--lan-from 私有网段/前缀]]".into()),
+    };
+    let ip = address
+        .parse::<std::net::Ipv4Addr>()
+        .map_err(|_| "--lan 需要本机局域网 IPv4 地址")?;
+    let mut network = lan::choices()?
+        .into_iter()
+        .find(|net| net.bind_ip() == ip)
+        .ok_or("未找到该局域网地址，请使用 networks 查看可用地址")?;
+    if let Some(value) = sources {
+        network = network.with_sources(value)?;
+    }
+    eprintln!(
+        "局域网共享 · {} · 允许来源 {} · 这些设备无需令牌即可访问已启用的映射",
+        network.label(),
+        sources.map_or("同网段", String::as_str)
+    );
+    Ok(Some(network))
 }
 
 fn saved(store: &Store) -> Result<Credentials> {

@@ -1,0 +1,7 @@
+**
+!build-linux.sh
+!packaging/yisufrp-tui.service
+!YiSuFrp/Cargo.toml
+!YiSuFrp/Cargo.lock
+!YiSuFrp/build.rs
+!YiSuFrp/src/**/*.rs

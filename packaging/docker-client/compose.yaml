@@ -1,0 +1,22 @@
+name: yisufrp-client
+services:
+  client:
+    build:
+      context: ../..
+      dockerfile: packaging/docker-client/Dockerfile
+    command: ["run", "--lan", "0.0.0.0", "--lan-from", "${YISU_LAN_FROM:?Set YISU_LAN_FROM in .env}"]
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777,noexec,nosuid,nodev
+    volumes:
+      - config:/data
+    ports:
+      - "${YISU_HOST_IP:?Set YISU_HOST_IP in .env}:${YISU_HOST_PORT:-18080}:${YISU_CLIENT_PORT:-18080}/tcp"
+
+volumes:
+  config:

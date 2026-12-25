@@ -63,57 +63,113 @@ pub fn networks() -> Result<Vec<Network>, &'static str> {
     Ok(result)
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Subnet {
+    base: Ipv4Addr,
+    mask: Ipv4Addr,
+}
+
+impl Subnet {
+    fn parse(cidr: &str) -> Result<Self, &'static str> {
+        const INVALID: &str = "--lan-from 需要私有 IPv4 网段，如 192.168.1.0/24 或 172.18.0.1/32";
+        let (addr, prefix) = cidr.trim().split_once('/').ok_or(INVALID)?;
+        let base = addr.parse::<Ipv4Addr>().map_err(|_| INVALID)?;
+        let prefix = prefix.parse::<u8>().map_err(|_| INVALID)?;
+        if !(1..=32).contains(&prefix) {
+            return Err(INVALID);
+        }
+        let mask = Ipv4Addr::from_bits(u32::MAX << (32 - prefix));
+        if base & mask != base || !base.is_private() || !(base | !mask).is_private() {
+            return Err(INVALID);
+        }
+        Ok(Self { base, mask })
+    }
+
+    fn contains(&self, ip: Ipv4Addr) -> bool {
+        ip & self.mask == self.base
+    }
+}
+
 /// The wildcard listener includes loopback. Its concrete LAN addresses are
 /// also the destination allowlist and the addresses shown to other devices.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Scope {
+enum Binding {
     One(Network),
     All(Vec<Network>),
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Scope {
+    binding: Binding,
+    // Docker DNAT may retain a LAN address outside the container's subnet.
+    // Explicit sources replace the implicit subnet, including on refresh.
+    sources: Vec<Subnet>,
+}
+
 impl Scope {
+    fn new(binding: Binding) -> Self {
+        Self {
+            binding,
+            sources: vec![],
+        }
+    }
+
+    pub fn with_sources(mut self, cidrs: &str) -> Result<Self, &'static str> {
+        self.sources = cidrs
+            .split(',')
+            .map(Subnet::parse)
+            .collect::<Result<_, _>>()?;
+        Ok(self)
+    }
+
     pub fn networks(&self) -> &[Network] {
-        match self {
-            Self::One(net) => std::slice::from_ref(net),
-            Self::All(nets) => nets,
+        match &self.binding {
+            Binding::One(net) => std::slice::from_ref(net),
+            Binding::All(nets) => nets,
         }
     }
 
     pub fn bind_ip(&self) -> Ipv4Addr {
-        match self {
-            Self::One(net) => net.ip,
-            Self::All(_) => Ipv4Addr::UNSPECIFIED,
+        match &self.binding {
+            Binding::One(net) => net.ip,
+            Binding::All(_) => Ipv4Addr::UNSPECIFIED,
         }
     }
 
     pub fn title(&self) -> String {
-        match self {
-            Self::One(net) => net.ip.to_string(),
-            Self::All(nets) => format!("所有网卡（{} 个地址）", nets.len()),
+        match &self.binding {
+            Binding::One(net) => net.ip.to_string(),
+            Binding::All(nets) => format!("所有网卡（{} 个地址）", nets.len()),
         }
     }
 
     pub fn label(&self) -> String {
-        match self {
-            Self::One(net) => net.label(),
-            Self::All(_) => "所有网卡  ·  0.0.0.0".into(),
+        match &self.binding {
+            Binding::One(net) => net.label(),
+            Binding::All(_) => "所有网卡  ·  0.0.0.0".into(),
         }
     }
 
     pub fn refresh(&mut self) -> Result<(), &'static str> {
         let current = networks()?;
-        match self {
-            Self::One(net) if !current.contains(net) => return Err("所选网卡已不可用"),
-            Self::One(_) => {}
-            Self::All(nets) => *nets = current,
+        match &mut self.binding {
+            Binding::One(net) if !current.contains(net) => return Err("所选网卡已不可用"),
+            Binding::One(_) => {}
+            Binding::All(nets) => *nets = current,
         }
         Ok(())
     }
 
     fn allows(&self, destination: IpAddr, peer: IpAddr) -> bool {
-        self.networks()
-            .iter()
-            .any(|n| destination == n.ip && n.allows(peer))
+        let IpAddr::V4(ip) = peer else { return false };
+        self.networks().iter().any(|net| {
+            destination == net.ip
+                && if self.sources.is_empty() {
+                    net.allows(peer)
+                } else {
+                    self.sources.iter().any(|source| source.contains(ip))
+                }
+        })
     }
 
     pub fn port_available(&self, port: u16) -> bool {
@@ -123,8 +179,12 @@ impl Scope {
 
 pub fn choices() -> Result<Vec<Scope>, &'static str> {
     let nets = networks()?;
-    let mut scopes: Vec<_> = nets.iter().cloned().map(Scope::One).collect();
-    scopes.push(Scope::All(nets));
+    let mut scopes: Vec<_> = nets
+        .iter()
+        .cloned()
+        .map(|net| Scope::new(Binding::One(net)))
+        .collect();
+    scopes.push(Scope::new(Binding::All(nets)));
     Ok(scopes)
 }
 
@@ -164,14 +224,16 @@ async fn serve(
     let mut secondary: Option<AsyncListener> = None;
     let mut local = JoinSet::new();
     let mut remote = JoinSet::new();
+    let mut reported_denial = false;
     loop {
         let accepted = tokio::select! {
             change = changes.recv() => {
                 let Some(change) = change else { return Ok(()) };
                 remote.shutdown().await;
+                reported_denial = false;
                 secondary = None;
-                let was_all = matches!(scope, Some(Scope::All(_)));
-                let all = matches!(change.scope, Some(Scope::All(_)));
+                let was_all = scope.as_ref().is_some_and(|s| s.bind_ip().is_unspecified());
+                let all = change.scope.as_ref().is_some_and(|s| s.bind_ip().is_unspecified());
                 let mut ok = true;
                 if was_all != all {
                     drop(primary);
@@ -184,8 +246,8 @@ async fn serve(
                         bind(Ipv4Addr::LOCALHOST, port)?
                     };
                 }
-                if let Some(Scope::One(net)) = &change.scope {
-                    secondary = bind(net.ip, port).ok();
+                if let Some(next) = &change.scope && !all {
+                    secondary = bind(next.bind_ip(), port).ok();
                     ok = secondary.is_some();
                 }
                 scope = if ok { change.scope } else { None };
@@ -207,12 +269,19 @@ async fn serve(
         };
         if addr.ip() == Ipv4Addr::LOCALHOST && peer.ip().is_loopback() {
             local.spawn(bridge(stream, target));
-        } else if remote.len() < 128
-            && scope
-                .as_ref()
-                .is_some_and(|s| s.allows(addr.ip(), peer.ip()))
+        } else if let Some(scope) = &scope
+            && remote.len() < 128
         {
-            remote.spawn(bridge(stream, target));
+            if scope.allows(addr.ip(), peer.ip()) {
+                remote.spawn(bridge(stream, target));
+            } else if !scope.sources.is_empty() && !reported_denial {
+                // Report once per listener so a Docker proxy is diagnosable without flooding logs.
+                reported_denial = true;
+                eprintln!(
+                    "端口 {port} 拒绝来源 {}，请检查 --lan-from 和 Docker 的来源地址转换",
+                    peer.ip()
+                );
+            }
         }
     }
 }
@@ -302,8 +371,8 @@ mod tests {
             name: "b".into(),
             ..a.clone()
         };
-        let single = Scope::One(a.clone());
-        let all = Scope::All(vec![a.clone(), b.clone()]);
+        let single = Scope::new(Binding::One(a.clone()));
+        let all = Scope::new(Binding::All(vec![a.clone(), b.clone()]));
         assert_eq!(all.bind_ip(), Ipv4Addr::UNSPECIFIED);
         assert_eq!(single.bind_ip(), a.ip);
         assert!(all.allows(a.ip.into(), "192.168.5.7".parse().unwrap()));
@@ -312,6 +381,56 @@ mod tests {
         assert!(!all.allows(a.ip.into(), "10.0.3.10".parse().unwrap()));
         assert!(!all.allows("8.8.8.8".parse().unwrap(), "10.0.3.10".parse().unwrap()));
         assert!(!all.allows(a.ip.into(), "8.8.8.8".parse().unwrap()));
+    }
+
+    #[test]
+    fn published_port_only_accepts_configured_lan_sources() {
+        let bridge = Network {
+            ip: Ipv4Addr::new(172, 18, 0, 2),
+            mask: Ipv4Addr::new(255, 255, 0, 0),
+            name: "eth0".into(),
+            index: None,
+        };
+        let dst = bridge.ip.into();
+        let client = "192.168.5.27".parse().unwrap();
+        for binding in [
+            Binding::One(bridge.clone()),
+            Binding::All(vec![bridge.clone()]),
+        ] {
+            let scope = Scope::new(binding);
+            assert!(!scope.allows(dst, client));
+            let scope = scope.with_sources("192.168.5.0/24, 172.18.0.1/32").unwrap();
+            assert!(scope.allows(dst, client));
+            assert!(scope.allows(dst, "172.18.0.1".parse().unwrap()));
+            assert!(!scope.allows("172.19.0.2".parse().unwrap(), client));
+            for peer in ["172.18.0.3", "192.168.6.1", "8.8.8.8", "::1", "127.0.0.1"] {
+                assert!(!scope.allows(dst, peer.parse().unwrap()));
+            }
+        }
+    }
+
+    #[test]
+    fn malformed_or_nonprivate_sources_fail_closed() {
+        for value in [
+            "",
+            "0.0.0.0/0",
+            "172.16.0.0/11",
+            "10.0.0.0/7",
+            "192.168.1.1/24",
+            "127.0.0.1/32",
+            "1.2.3.4/32",
+            "10.0.0.1/33",
+            "192.168.1.0/24,",
+            "10.0.0.0/8,8.8.8.8/32",
+            "::/0",
+        ] {
+            assert!(
+                Scope::new(Binding::All(vec![]))
+                    .with_sources(value)
+                    .is_err(),
+                "{value}"
+            );
+        }
     }
 
     #[test]
@@ -338,7 +457,7 @@ mod tests {
             .set_read_timeout(Some(Duration::from_secs(3)))
             .unwrap();
         // No eligible remote addresses are granted access in this test.
-        let all = Scope::All(vec![]);
+        let all = Scope::new(Binding::All(vec![]));
         for scope in [Some(&all), None, Some(&all), None] {
             assert!(forwarder.set(scope));
             assert_eq!(forwarder.shared(), scope.is_some());

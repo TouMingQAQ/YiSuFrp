@@ -73,6 +73,8 @@
 
 **请仅在可信网络中开启。** 同网段设备无需 YiSuFrp 令牌即可访问全部已启用的映射。关闭共享不会影响本机访问。[查看共享范围和后台运行参数](./docs/client.md#局域网共享)
 
+**客户端运行在 Docker 里？** 使用 [Docker 客户端部署指南](./docs/client.md#docker-客户端) 指定允许访问的局域网网段，将映射端口发布到宿主机的局域网地址。
+
 ### 使用终端或 SSH
 
 Windows 在解压目录运行 `.\YiSuFrp-TUI.exe`。Linux 进入解压后的 `YiSuFrp-TUI` 目录运行 `./yisufrp-tui`。按 <kbd>Tab</kbd> 切换输入框，按 <kbd>Enter</kbd> 登录。连接后用方向键选择映射，空格启停，回车修改端口。
