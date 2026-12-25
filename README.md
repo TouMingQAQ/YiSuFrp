@@ -1,8 +1,31 @@
 # YiSuFrp
 
-YiSuFrp 让授权用户通过一个 TCP 入口访问多个内网服务。管理员在网页后台配置 HTTP 或 TCP 映射，并为每个账号分配访问权限。用户在 Windows 客户端登录后，就能通过本地端口访问获准的服务。
+YiSuFrp 让授权用户通过一个 TCP 入口访问多个内网服务。管理员在网页后台配置 HTTP 或 TCP 映射，并为每个账号分配访问权限。用户在 Windows 或 Linux 桌面客户端登录后，就能通过本地端口访问获准的服务。
 
-[客户端](./YiSuFrp/) 使用 Rust 和 egui，支持托盘运行、端口调整和连通性检测。[服务端](./YiSuFrpServer/) 使用 Go，内嵌网页管理后台，可在 Windows 或 Docker 中运行。两端使用 [FRP](https://github.com/fatedier/frp) v0.72.1 的 STCP 和双向 TLS。
+[客户端](./YiSuFrp/) 使用 Rust 和 egui，支持端口调整和连通性检测。Windows 版支持托盘运行、加密保存令牌和自动登录。[服务端](./YiSuFrpServer/) 使用 Go，内嵌网页管理后台，可在 Windows 或 Docker 中运行。两端使用 [FRP](https://github.com/fatedier/frp) v0.72.1 的 STCP 和双向 TLS。
+
+## 下载与发布
+
+从 [GitHub Releases](https://github.com/TouMingQAQ/YiSuFrp/releases) 下载客户端。Windows x64 推荐使用 `YiSuFrp-Setup-win-x64.exe`，也可选择便携包 `YiSuFrp-win-x64.zip`。Linux x64 使用 `YiSuFrp-linux-x64.tar.gz`。每个版本附带 `SHA256SUMS.txt`。
+
+在 GitHub Actions 的 **Build clients** 中可手动构建并下载测试产物。推送与 `YiSuFrp/Cargo.toml` 版本一致的标签（例如 `v0.0.4`）会在 Windows 和 Linux 上分别测试和打包，两端通过后自动发布到该标签的 Release。
+
+## 运行 Linux 客户端
+
+使用 x86_64 Linux 桌面环境，支持 X11 和 Wayland。Debian / Ubuntu 可用以下命令安装运行库与中文字体并启动。请保留同目录的 `frpc`。
+
+```bash
+sudo apt-get install libx11-6 libxcursor1 libxi6 libxrandr2 libxkbcommon-x11-0 libwayland-client0 libgl1 libegl1 libgl1-mesa-dri fonts-noto-cjk
+sha256sum --check --ignore-missing SHA256SUMS.txt
+tar -xzf YiSuFrp-linux-x64.tar.gz
+./YiSuFrp/YiSuFrp
+```
+
+要从源码打包，请安装 Rust 稳定版、构建工具、pkg-config 和 curl，在项目根目录执行 `bash build-linux.sh`。脚本校验 FRP 后将运行包写入 `dist/`。
+
+## 开机自启动
+
+登录页和连接页右上角的「开机自启动」默认关闭。打开后，当前用户登录 Windows 或支持 XDG 自启动的 Linux 桌面时会启动客户端。此开关与 Windows 的「自动登录」独立。Windows 使用当前用户的 Run 项，Linux 使用用户配置目录下的 `autostart/YiSuFrp.desktop`。移动或删除便携版前请先关闭开关，换到新目录后再开启。
 
 ## 部署前准备
 
@@ -32,9 +55,11 @@ YiSuFrp 让授权用户通过一个 TCP 入口访问多个内网服务。管理�
 
 重新安装或卸载前，请从系统托盘退出客户端。再次运行安装包可以重新安装或卸载，也可以在 Windows 的“已安装的应用”中卸载。卸载保留 `%LOCALAPPDATA%\YiSuFrp` 中的本地端口偏好和加密登录记录。若不希望保留登录信息，请先在客户端断开连接，点击「清除记录」。
 
+从 0.0.4 起，同一 Windows 会话内的安装版和便携版共用一个客户端实例。再次启动会唤出原窗口，包括已最小化或收起到托盘的窗口，保留现有连接和端口映射。需要完全退出时，请在托盘菜单选择「退出 YiSuFrp」。
+
 ## 启动服务端
 
-选择下列一种部署方式。使用 Docker 部署服务端时，可直接从源码构建镜像，客户端仍使用 Windows 版本。
+选择下列一种部署方式。使用 Docker 部署服务端时，可直接从源码构建镜像，客户端可在 Windows 或 Linux 桌面上运行。
 
 ### Windows
 
@@ -90,10 +115,10 @@ Docker 中的 `127.0.0.1` 指向容器自身。访问同一网络中的容器时
 
 ### 保存登录信息与自动登录
 
-Windows 客户端默认勾选「记住地址和令牌」和「启动时自动登录」。首次成功登录后，服务器地址（含端口）、令牌及自动登录设置由 Windows DPAPI 按当前用户加密，保存在 `%LOCALAPPDATA%\YiSuFrp\login.dat`。便携版和安装版共享最近一次成功登录的记录。登录失败、取消连接或导入旧版 JSON 配置不会覆盖它。
+Windows 客户端默认勾选「记住地址和令牌」和「自动登录」。首次成功登录后，服务器地址（含端口）、令牌及自动登录设置由 Windows DPAPI 按当前用户加密，保存在 `%LOCALAPPDATA%\YiSuFrp\login.dat`。便携版和安装版共享最近一次成功登录的记录。登录失败、取消连接或导入旧版 JSON 配置不会覆盖它。
 
 - 下次启动只自动尝试一次。手动断开后不会立即重连，自动登录失败时可以在登录页更正地址或令牌。
-- 在登录页取消「启动时自动登录」只保留自动填充。取消「记住地址和令牌」会立即删除保存的记录。「清除记录」还会重置输入框，不影响各账号的端口偏好。
+- 在登录页取消「自动登录」只保留自动填充。取消「记住地址和令牌」会立即删除保存的记录。「清除记录」还会重置输入框，不影响各账号的端口偏好。
 - 共用 Windows 账号时，建议在登录前取消「记住地址和令牌」。同一 Windows 用户下的其他进程也能使用该用户的 DPAPI 密钥。
 
 ### 切换外部连接

@@ -112,6 +112,50 @@ pub fn card() -> Frame {
         .corner_radius(16)
 }
 
+#[cfg(any(windows, target_os = "linux"))]
+pub fn startup_switch(ui: &mut Ui, on: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(114., 32.), egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, "开机自启动")
+    });
+    let track = egui::Rect::from_center_size(
+        rect.right_center() - egui::vec2(18., 0.),
+        egui::vec2(36., 20.),
+    );
+    let color = if on {
+        VIOLET
+    } else if response.hovered() {
+        MUTED
+    } else {
+        C::from_rgb(172, 178, 202)
+    };
+    ui.painter().rect_filled(track, 10., color);
+    let t = ui.ctx().animate_bool(response.id, on);
+    ui.painter().circle_filled(
+        track.left_center() + egui::vec2(10. + 16. * t, 0.),
+        7.,
+        C::WHITE,
+    );
+    ui.painter().text(
+        track.left_center() - egui::vec2(9., 0.),
+        egui::Align2::RIGHT_CENTER,
+        "开机自启动",
+        egui::FontId::proportional(13.),
+        if on || response.hovered() { INK } else { MUTED },
+    );
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect.expand(2.),
+            6.,
+            Stroke::new(1_f32, VIOLET),
+            egui::StrokeKind::Outside,
+        );
+    }
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("登录当前系统账户后自动启动 YiSuFrp")
+}
+
 pub fn badge(ui: &mut Ui, label: &str, color: C) -> egui::Response {
     let fill = match color {
         BLUE => C::from_rgb(230, 244, 255),

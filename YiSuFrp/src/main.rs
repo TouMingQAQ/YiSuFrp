@@ -1,7 +1,11 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod account;
 #[cfg(windows)]
+mod instance;
+#[cfg(windows)]
 mod login;
+#[cfg(any(windows, target_os = "linux"))]
+mod startup;
 mod theme;
 mod tunnel;
 use theme::*;
@@ -19,6 +23,13 @@ use tunnel::Profile;
 const DEFAULT_SERVER: &str = "127.0.0.1:7000";
 
 fn main() -> eframe::Result {
+    // Keep the guard on the UI thread until the event loop and tunnels exit.
+    #[cfg(windows)]
+    let Some(_instance) =
+        instance::acquire().map_err(|e| eframe::Error::AppCreation(Box::new(e)))?
+    else {
+        return Ok(());
+    };
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(concat!("YiSuFrp ", env!("CARGO_PKG_VERSION")))
@@ -32,6 +43,8 @@ fn main() -> eframe::Result {
         "YiSuFrp",
         opts,
         Box::new(|cc| {
+            #[cfg(windows)]
+            instance::register(cc)?;
             let ctx = &cc.egui_ctx;
             theme::configure(ctx);
             let mut app = App::new(ctx);
@@ -82,7 +95,10 @@ struct App {
     saved: LoginOptions,
     #[cfg(windows)]
     tray: Option<windows::Tray>,
+    #[cfg(windows)]
     quitting: bool,
+    #[cfg(any(windows, target_os = "linux"))]
+    startup: bool,
 
     message: String,
     error: bool,
@@ -241,7 +257,10 @@ impl App {
             checking: None,
             token: String::new(),
             message: String::new(),
+            #[cfg(windows)]
             quitting: false,
+            #[cfg(any(windows, target_os = "linux"))]
+            startup: startup::enabled().unwrap_or(false),
             error: false,
         }
     }
@@ -290,65 +309,73 @@ impl App {
         if self.profile.is_some() {
             return;
         }
-        ui.add_space(6.);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().icon_width = 17.;
-            ui.spacing_mut().icon_width_inner = 10.;
-            ui.spacing_mut().icon_spacing = 6.;
-            ui.spacing_mut().item_spacing.x = 16.;
-            let widgets = &mut ui.visuals_mut().widgets;
-            for style in [
-                &mut widgets.inactive,
-                &mut widgets.hovered,
-                &mut widgets.active,
-            ] {
-                style.corner_radius = 5.into();
-                style.bg_fill = PALE;
-                style.fg_stroke = Stroke::new(1.8_f32, VIOLET);
-            }
-            let remember = ui
-                .checkbox(&mut self.saved.remember, "记住地址和令牌")
-                .on_hover_text(
-                    "登录成功后，用当前 Windows 用户的密钥加密保存。取消勾选会删除已保存的记录。",
-                );
-            let auto = ui.add_enabled(
-                self.saved.remember,
-                egui::Checkbox::new(&mut self.saved.auto_login, "启动时自动登录"),
-            );
-            let clear = self.saved.has_record
-                && ui
-                    .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.link("清除记录")
-                            .on_hover_text("清除地址和令牌，保留端口偏好")
-                            .clicked()
-                    })
-                    .inner;
-            if clear || (remember.changed() && !self.saved.remember) {
-                if self.saved.has_record && self.saved.store.forget().is_err() {
-                    self.saved.remember = true;
-                    self.say("无法清除登录记录，请检查本机目录权限。", true);
-                    return;
-                }
-                self.saved.has_record = false;
-                self.saved.remember = false;
-                self.saved.auto_login = false;
-                if clear {
-                    self.server = DEFAULT_SERVER.into();
-                    self.token.clear();
-                    self.say("已清除登录记录。", false);
-                }
-            } else if auto.changed()
-                && self.saved.has_record
-                && self
-                    .saved
-                    .store
-                    .set_auto_login(self.saved.auto_login)
-                    .is_err()
-            {
-                self.saved.auto_login = !self.saved.auto_login;
-                self.say("无法更改自动登录设置，请重新登录或清除记录。", true);
-            }
-        });
+        ui.add_space(4.);
+        Frame::new()
+            .fill(SILVER)
+            .corner_radius(9)
+            .inner_margin(egui::Margin::symmetric(12, 9))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().icon_width = 17.;
+                    ui.spacing_mut().icon_width_inner = 10.;
+                    ui.spacing_mut().icon_spacing = 6.;
+                    ui.spacing_mut().item_spacing.x = 22.;
+                    let widgets = &mut ui.visuals_mut().widgets;
+                    for style in [
+                        &mut widgets.inactive,
+                        &mut widgets.hovered,
+                        &mut widgets.active,
+                    ] {
+                        style.corner_radius = 5.into();
+                        style.bg_fill = C::WHITE;
+                        style.fg_stroke = Stroke::new(2_f32, VIOLET);
+                    }
+                    let remember = ui
+                        .checkbox(&mut self.saved.remember, "记住地址和令牌")
+                        .on_hover_text("登录成功后加密保存，取消勾选会删除本机记录。");
+                    let auto = ui
+                        .add_enabled(
+                            self.saved.remember,
+                            egui::Checkbox::new(&mut self.saved.auto_login, "自动登录"),
+                        )
+                        .on_disabled_hover_text("请先勾选「记住地址和令牌」")
+                        .on_hover_text("下次打开客户端时自动登录");
+                    let clear = self.saved.has_record
+                        && ui
+                            .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.link(Text::new("清除记录").size(13.))
+                                    .on_hover_text("清除地址和令牌，保留端口偏好")
+                                    .clicked()
+                            })
+                            .inner;
+                    if clear || (remember.changed() && !self.saved.remember) {
+                        if self.saved.has_record && self.saved.store.forget().is_err() {
+                            self.saved.remember = true;
+                            self.say("无法清除登录记录，请检查本机目录权限。", true);
+                            return;
+                        }
+                        self.saved.has_record = false;
+                        self.saved.remember = false;
+                        self.saved.auto_login = false;
+                        if clear {
+                            self.server = DEFAULT_SERVER.into();
+                            self.token.clear();
+                            self.say("已清除登录记录。", false);
+                        }
+                    } else if auto.changed()
+                        && self.saved.has_record
+                        && self
+                            .saved
+                            .store
+                            .set_auto_login(self.saved.auto_login)
+                            .is_err()
+                    {
+                        self.saved.auto_login = !self.saved.auto_login;
+                        self.say("无法更改自动登录设置，请重新登录或清除记录。", true);
+                    }
+                })
+            });
     }
 
     fn busy(&self) -> bool {
@@ -527,17 +554,18 @@ impl App {
             self.say(msg, error)
         }
     }
-    fn brand(&self, ui: &mut egui::Ui) {
+    fn brand(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.image((self.icon.id(), egui::vec2(40., 40.)));
             ui.label(emphasis("YiSuFrp", 23.));
             badge(ui, "客户端", VIOLET);
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(tray) = &self.tray
-                    && ui.add(button("收起到托盘")).clicked()
-                {
-                    tray.hide()
+                if startup_switch(ui, self.startup).clicked() {
+                    match startup::set(!self.startup) {
+                        Ok(()) => self.startup = !self.startup,
+                        Err(e) => self.say(&format!("无法更改自启动设置：{e}"), true),
+                    }
                 }
             });
         });

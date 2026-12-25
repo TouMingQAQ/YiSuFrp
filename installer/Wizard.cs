@@ -252,6 +252,14 @@ internal sealed class Wizard
             }
             SetBusy(false);
             finished = true;
+            if (removing) {
+                using (var run = Registry.CurrentUser.OpenSubKey(
+                    @"Software\Microsoft\Windows\CurrentVersion\Run", true)) {
+                    if (run != null && String.Equals(run.GetValue("YiSuFrp") as string,
+                        "\"" + Path.Combine(path, Client) + "\"", StringComparison.OrdinalIgnoreCase))
+                        run.DeleteValue("YiSuFrp", false);
+                }
+            }
             bool restart = result == 3010;
             Control<StackPanel>("Options").Visibility = Visibility.Collapsed;
             Control<Border>("Result").Visibility = Visibility.Visible;
