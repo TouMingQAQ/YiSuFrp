@@ -19,6 +19,7 @@ use std::{
 };
 use store::{Credentials, Store};
 use yisufrp::account::{Authenticated, Session};
+use yisufrp::lan;
 
 static STOP: AtomicBool = AtomicBool::new(false);
 const TICK: Duration = Duration::from_millis(200);
@@ -43,6 +44,8 @@ fn run() -> Result<()> {
             yisufrp-tui                 打开交互界面\n\
             yisufrp-tui login 地址[:端口]  从标准输入读取令牌，验证后保存\n\
             yisufrp-tui run             使用已保存的登录信息持续运行并自动重连\n\
+            yisufrp-tui run --lan IPv4  同时将已启用的映射共享给指定网卡的同网段设备（无需令牌）\n\
+            yisufrp-tui networks        列出可共享的本机局域网地址\n\
             yisufrp-tui list            查看授权映射和服务端建议端口，不启动转发\n\
             yisufrp-tui logout          清除终端版的登录信息\n\
             Ctrl+C 退出并停止转发。请勿将令牌放入命令行参数。",
@@ -56,9 +59,16 @@ fn run() -> Result<()> {
     }
     if !matches!(
         (cmd, args.len()),
-        ("tui", 0 | 1) | ("run" | "list" | "logout", 1) | ("login", 2)
-    ) {
+        ("tui", 0 | 1) | ("run" | "list" | "logout" | "networks", 1) | ("login", 2)
+    ) && !(cmd == "run" && args.len() == 3 && args[1] == "--lan")
+    {
         return Err("参数错误，请使用 --help 查看用法。令牌只从标准输入读取。".into());
+    }
+    if cmd == "networks" {
+        for net in lan::networks()? {
+            println!("{}", net.label());
+        }
+        return Ok(());
     }
     let store = Store::current()?;
     if cmd == "list" {
@@ -97,6 +107,20 @@ fn run() -> Result<()> {
         }
         "run" => {
             let mut client = Client::new(saved(&store)?);
+            if let Some(address) = args.get(2) {
+                let ip = address
+                    .parse::<std::net::Ipv4Addr>()
+                    .map_err(|_| "--lan 需要本机局域网 IPv4 地址")?;
+                let network = lan::networks()?
+                    .into_iter()
+                    .find(|net| net.ip == ip)
+                    .ok_or("未找到该局域网地址，请使用 networks 查看可用地址")?;
+                eprintln!(
+                    "局域网共享 · {} · 同网段设备无需令牌即可访问已启用的映射",
+                    network.label()
+                );
+                client.run_lan = Some(network);
+            }
             client.connect(true);
             let mut previous = String::new();
             while !STOP.load(Ordering::Relaxed) {
@@ -164,6 +188,7 @@ fn clean(s: &str) -> String {
 }
 
 struct Client {
+    run_lan: Option<lan::Network>,
     login: Credentials,
     session: Option<Session>,
     pending: Option<Receiver<std::result::Result<Authenticated, &'static str>>>,
@@ -178,6 +203,7 @@ struct Client {
 impl Client {
     fn new(login: Credentials) -> Self {
         Self {
+            run_lan: None,
             login,
             session: None,
             pending: None,
@@ -227,7 +253,11 @@ impl Client {
             self.pending = None;
             match result {
                 Ok(auth) => {
-                    self.session = Some(auth.start());
+                    let mut session = auth.start();
+                    if let Some(net) = self.run_lan.clone() {
+                        session.set_lan(Some(net));
+                    }
+                    self.session = Some(session);
                     self.backoff = 2;
                     self.retry_routes = Instant::now() + Duration::from_secs(15);
                     self.message.clear();
@@ -264,13 +294,20 @@ impl Client {
             s.routes.len()
         )];
         for r in &s.routes {
+            let share = match s.lan() {
+                Some(net) if r.shared() => format!("  局域网 {}:{}", net.ip, r.port()),
+                _ => String::new(),
+            };
             lines.push(format!(
-                "{} {} 127.0.0.1:{}  {}",
+                "{} {} 127.0.0.1:{}  {}{share}",
                 r.mapping.kind,
                 clean(&r.mapping.name),
                 r.port(),
                 r.status()
             ));
+        }
+        if let Some(error) = &s.lan_error {
+            lines.push(error.clone());
         }
         if s.save_error {
             lines.push("端口偏好保存失败".into());

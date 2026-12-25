@@ -7,7 +7,7 @@ mod login;
 mod startup;
 mod theme;
 use theme::*;
-use yisufrp::{account, tunnel};
+use yisufrp::{account, lan, tunnel};
 #[cfg(windows)]
 mod windows;
 use account::Session;
@@ -86,6 +86,7 @@ struct App {
     icon: egui::TextureHandle,
     profile: Option<Profile>,
     session: Option<Session>,
+    lan_dialog: Option<(Vec<lan::Network>, usize)>,
     pending: Option<Receiver<Result<Session, &'static str>>>,
     server: String,
     token: String,
@@ -116,6 +117,7 @@ enum MappingAction {
     Set(bool),
     ChoosePort,
     Copy,
+    CopyLan,
     Open,
     Check,
 }
@@ -142,7 +144,12 @@ fn mapping_title(ui: &mut egui::Ui, r: &account::Route, width: f32) {
     );
 }
 
-fn mapping_row(ui: &mut egui::Ui, r: &mut account::Route, checking: bool) -> Option<MappingAction> {
+fn mapping_row(
+    ui: &mut egui::Ui,
+    r: &mut account::Route,
+    checking: bool,
+    lan_ip: Option<std::net::Ipv4Addr>,
+) -> Option<MappingAction> {
     let mut action = None;
     let (short, color) = if r.error.is_some() {
         ("异常", RED)
@@ -228,6 +235,18 @@ fn mapping_row(ui: &mut egui::Ui, r: &mut account::Route, checking: bool) -> Opt
                     }
                 });
             });
+            if let Some(ip) = lan_ip
+                && r.shared()
+            {
+                ui.horizontal(|ui| {
+                    ui.label(Text::new("局域网").size(13.).color(BLUE));
+                    let addr = format!("{ip}:{}", r.port());
+                    ui.label(Text::new(addr).monospace().size(14.).color(INK));
+                    if ui.link("复制共享地址").clicked() {
+                        action = Some(MappingAction::CopyLan);
+                    }
+                });
+            }
             if let Some(error) = r.error {
                 ui.colored_label(RED, error);
             } else if r.dirty() && r.ready() {
@@ -252,6 +271,7 @@ impl App {
             icon: theme::texture(ctx, "icon", ICON),
             profile: None,
             session: None,
+            lan_dialog: None,
             pending: None,
             checking: None,
             token: String::new(),
@@ -399,6 +419,7 @@ impl App {
         }
     }
     fn disconnect(&mut self) {
+        self.lan_dialog = None;
         self.pending = None;
         self.automatic = false;
         #[cfg(windows)]
@@ -466,6 +487,7 @@ impl App {
     }
     fn mapping_list(&mut self, ui: &mut egui::Ui) {
         let s = self.session.as_mut().unwrap();
+        let lan_ip = s.lan().map(|n| n.ip);
         let mut outcome = None;
         ui.horizontal(|ui| {
             ui.label(emphasis("端口映射", 18.));
@@ -506,7 +528,7 @@ impl App {
                     let r = &mut s.routes[i];
                     let action = ui
                         .push_id(r.mapping.id.clone(), |ui| {
-                            mapping_row(ui, r, self.checking.is_some())
+                            mapping_row(ui, r, self.checking.is_some(), lan_ip)
                         })
                         .inner;
                     let Some(action) = action else { continue };
@@ -515,14 +537,23 @@ impl App {
                     let result = match action {
                         MappingAction::Set(on) => s.set(i, on).map(|_| ""),
                         MappingAction::ChoosePort => s.choose_port(i).map(|_| ""),
-                        MappingAction::Copy => {
-                            let address = format!("127.0.0.1:{port}");
+                        MappingAction::Copy | MappingAction::CopyLan => {
+                            let shared = matches!(action, MappingAction::CopyLan);
+                            let address = if shared {
+                                format!("{}:{port}", lan_ip.unwrap())
+                            } else {
+                                format!("127.0.0.1:{port}")
+                            };
                             ui.ctx().copy_text(if http {
                                 format!("http://{address}/")
                             } else {
                                 address
                             });
-                            Ok("已复制本地地址")
+                            Ok(if shared {
+                                "已复制共享地址"
+                            } else {
+                                "已复制本地地址"
+                            })
                         }
                         MappingAction::Open => {
                             webbrowser::open(&format!("http://127.0.0.1:{port}/"))
@@ -560,7 +591,14 @@ impl App {
             badge(ui, "客户端", VIOLET);
             #[cfg(any(windows, target_os = "linux"))]
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if startup_switch(ui, self.startup).clicked() {
+                if toggle(
+                    ui,
+                    self.startup,
+                    "开机自启动",
+                    "登录当前系统账户后自动启动 YiSuFrp",
+                )
+                .clicked()
+                {
                     match startup::set(!self.startup) {
                         Ok(()) => self.startup = !self.startup,
                         Err(e) => self.say(&format!("无法更改自启动设置：{e}"), true),
@@ -685,18 +723,96 @@ impl App {
         });
     }
 
+    fn lan_settings(&mut self, ui: &mut egui::Ui) {
+        let session = self.session.as_mut().unwrap();
+        ui.separator();
+        ui.horizontal(|ui| {
+            let on = session.lan().is_some();
+            if toggle(
+                ui,
+                on,
+                "局域网共享",
+                "仅本次连接有效。关闭共享不会中断本机访问。",
+            )
+            .clicked()
+            {
+                self.message.clear();
+                if on {
+                    session.set_lan(None);
+                } else {
+                    match lan::networks() {
+                        Ok(all) => self.lan_dialog = Some((all, 0)),
+                        Err(e) => session.lan_error = Some(e.into()),
+                    }
+                }
+            }
+            ui.add_space(4.);
+            if let Some(net) = session.lan() {
+                let count = session.routes.iter().filter(|r| r.shared()).count();
+                ui.label(Text::new(format!("{}   ·   已共享 {count} 项", net.ip)).color(BLUE))
+                    .on_hover_text(net.label());
+            } else {
+                ui.label(Text::new("仅本机访问").color(MUTED));
+            }
+        });
+        if let Some(error) = &session.lan_error {
+            ui.colored_label(RED, error);
+        }
+
+        let Some((networks, selected)) = &mut self.lan_dialog else {
+            return;
+        };
+        let mut confirm = false;
+        let modal = egui::Modal::new(egui::Id::new("share-lan"))
+            .frame(card().inner_margin(24))
+            .backdrop_color(C::from_black_alpha(72))
+            .show(ui.ctx(), |ui| {
+                ui.set_width(378.);
+                ui.label(emphasis("开启局域网共享", 20.));
+                ui.add_space(6.);
+                ui.label("选择要共享的本机地址，仅本次连接有效。");
+                ui.add_space(6.);
+                egui::ComboBox::from_id_salt("lan-network").width(ui.available_width())
+                    .selected_text(networks[*selected].label())
+                    .truncate()
+                    .show_ui(ui, |ui| {
+                        for (i, net) in networks.iter().enumerate() {
+                            ui.selectable_value(selected, i, net.label());
+                        }
+                    });
+                ui.add_space(8.);
+                Frame::new().fill(C::from_rgb(255, 247, 228)).corner_radius(10).inner_margin(12)
+                    .show(ui, |ui| {
+                        ui.colored_label(GOLD, "同网段设备无需令牌即可访问所有已启用的映射，\n包括之后启用的映射。请仅在可信网络中开启。");
+                    });
+                ui.add_space(12.);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    confirm = ui.add_sized([114., 36.], primary("开启共享")).clicked();
+                    if ui.add_sized([82., 36.], button("取消")).clicked() {
+                        ui.close();
+                    }
+                });
+            });
+        if confirm {
+            session.set_lan(Some(networks[*selected].clone()));
+        }
+        if confirm || modal.should_close() {
+            self.lan_dialog = None;
+        }
+    }
+
     fn dashboard(&mut self, ui: &mut egui::Ui) {
         self.brand(ui);
         ui.add_space(10.);
-        let s = self.session.as_ref().unwrap();
-        let n = s.routes.iter().filter(|r| r.ready()).count();
-        let latency = s.latency.map_or_else(
-            || "—".to_owned(),
-            |d| format!("{:.1} ms", d.as_secs_f64() * 1000.),
-        );
         let disconnect = card()
             .inner_margin(18)
             .show(ui, |ui| {
+                let s = self.session.as_ref().unwrap();
+                let n = s.routes.iter().filter(|r| r.ready()).count();
+                let latency = s.latency.map_or_else(
+                    || "—".to_owned(),
+                    |d| format!("{:.1} ms", d.as_secs_f64() * 1000.),
+                );
                 ui.set_width(ui.available_width());
                 let disconnect = ui
                     .horizontal(|ui| {
@@ -734,6 +850,7 @@ impl App {
                             .on_hover_text("每 3 秒测量一次到服务器的往返时间");
                     });
                 });
+                self.lan_settings(ui);
                 disconnect
             })
             .inner;

@@ -11,12 +11,13 @@ use ratatui::{
     layout::{Constraint, Rect},
     style::{Color, Style, Stylize},
     text::{Line, Span},
-    widgets::{Block, BorderType, Cell, Paragraph, Row, Table, TableState, Wrap},
+    widgets::{Block, BorderType, Cell, Clear, Paragraph, Row, Table, TableState, Wrap},
 };
 use std::{
     io::{self, IsTerminal},
     sync::atomic::Ordering,
 };
+use yisufrp::lan;
 
 const ICE: Color = Color::Rgb(129, 207, 255);
 const LILAC: Color = Color::Rgb(195, 179, 255);
@@ -71,6 +72,7 @@ struct View {
     remember: bool,
     table: TableState,
     edit: Option<(String, String)>,
+    lan_dialog: Option<(Vec<lan::Network>, usize)>,
 }
 
 pub fn run(store: &Store) -> Result<()> {
@@ -123,6 +125,7 @@ pub fn run(store: &Store) -> Result<()> {
 impl View {
     fn sync(&mut self, client: &Client) {
         let Some(s) = &client.session else {
+            self.lan_dialog = None;
             self.edit = None;
             self.table = TableState::default();
             return;
@@ -227,6 +230,20 @@ impl View {
             return false;
         }
         let s = c.session.as_mut().unwrap();
+        if let Some((all, selected)) = &mut self.lan_dialog {
+            match key {
+                Key::Esc => self.lan_dialog = None,
+                Key::Up | Key::Left => *selected = (*selected + all.len() - 1) % all.len(),
+                Key::Down | Key::Right | Key::Tab => *selected = (*selected + 1) % all.len(),
+                Key::Enter => {
+                    s.set_lan(Some(all[*selected].clone()));
+                    self.lan_dialog = None;
+                    c.message.clear();
+                }
+                _ => {}
+            }
+            return false;
+        }
         let selected = self.table.selected();
         if let Some((_, draft)) = &mut self.edit {
             match key {
@@ -242,7 +259,7 @@ impl View {
                         match s.set(i, true) {
                             Ok(()) => {
                                 self.edit = None;
-                                c.message = "已应用本地端口".into();
+                                c.message.clear();
                             }
                             Err(e) => {
                                 s.routes[i].draft = s.routes[i].port().to_string();
@@ -257,6 +274,17 @@ impl View {
         }
         match key {
             Key::Char('q' | 'Q') | Key::Esc => return true,
+            Key::Char('l' | 'L') => {
+                c.message.clear();
+                if s.lan().is_some() {
+                    s.set_lan(None);
+                } else {
+                    match lan::networks() {
+                        Ok(all) => self.lan_dialog = Some((all, 0)),
+                        Err(e) => s.lan_error = Some(e.into()),
+                    }
+                }
+            }
             Key::Char('d' | 'D') => {
                 c.session = None;
                 if !self.remember {
@@ -324,12 +352,23 @@ impl View {
             .latency
             .map(|d| format!("{:.1} ms", d.as_secs_f64() * 1000.))
             .unwrap_or_else(|| "—".into());
+        let scope = match s.lan() {
+            Some(net) => format!(
+                "局域网共享  {}  ·  已共享 {} 项",
+                net.ip,
+                s.routes.iter().filter(|r| r.shared()).count()
+            ),
+            None => "仅本机访问".to_string(),
+        };
         f.render_widget(
-            Paragraph::new(format!(
-                "已监听 {ready}/{}    延迟 {latency}    {}",
-                s.routes.len(),
-                clean(&s.name)
-            ))
+            Paragraph::new(vec![
+                Line::from(format!(
+                    "已监听 {ready}/{}    延迟 {latency}    {}",
+                    s.routes.len(),
+                    clean(&s.name)
+                )),
+                Line::from(scope).fg(if s.lan().is_some() { ICE } else { MUTED }),
+            ])
             .fg(MUTED),
             account,
         );
@@ -378,6 +417,8 @@ impl View {
                 "新端口  {draft}_   Enter 应用并启用   Esc 取消   {}",
                 c.message
             )
+        } else if let Some(error) = &s.lan_error {
+            error.clone()
         } else if s.save_error {
             "无法保存端口偏好，请检查目录权限。".into()
         } else if !c.message.is_empty() {
@@ -387,6 +428,16 @@ impl View {
                 .selected()
                 .map(|i| {
                     let r = &s.routes[i];
+                    if let Some(net) = s.lan()
+                        && r.shared()
+                    {
+                        return format!(
+                            "共享地址  {}:{}   ·   {}",
+                            net.ip,
+                            r.port(),
+                            clean(&r.mapping.name)
+                        );
+                    }
                     format!(
                         "{} · 目标端口 {} · {}",
                         clean(&r.mapping.name),
@@ -402,11 +453,36 @@ impl View {
         );
         f.render_widget(
             Paragraph::new(
-                "↑↓ 选择   空格 启停   Enter 改端口   A 自动选端口\nR 重试    D 断开     Q 退出",
+                "↑↓ 选择   空格 启停   Enter 改端口   A 自动选端口\nL 局域网共享   R 重试   D 断开   Q 退出",
             )
             .fg(MUTED),
             keys,
         );
+        if let Some((all, selected)) = &self.lan_dialog {
+            let width = area.width.min(64);
+            let popup = Rect::new((area.width - width) / 2, (area.height - 12) / 2, width, 12);
+            f.render_widget(Clear, popup);
+            let info = vec![
+                Line::from(""),
+                Line::from(format!("  选择本机地址   {}/{}", *selected + 1, all.len())).fg(MUTED),
+                Line::from(format!("  {}", all[*selected].label())).fg(ICE),
+                Line::from(""),
+                Line::from("  同网段设备无需令牌即可访问全部已启用的映射，").fg(GOLD),
+                Line::from("  包括之后启用的映射。请仅在可信网络中开启。").fg(GOLD),
+                Line::from("  本次连接结束后自动关闭。").fg(MUTED),
+                Line::from(""),
+                Line::from("  ↑↓ 切换地址   Enter 开启共享   Esc 取消").fg(LILAC),
+            ];
+            f.render_widget(
+                Paragraph::new(info).bg(PANEL).block(
+                    Block::bordered()
+                        .title(" 开启局域网共享 ")
+                        .border_type(BorderType::Rounded)
+                        .border_style(LILAC),
+                ),
+                popup,
+            );
+        }
     }
 
     fn login(&self, f: &mut Frame, area: Rect, c: &Client) {

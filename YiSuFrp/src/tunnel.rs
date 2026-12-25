@@ -112,6 +112,7 @@ bindPort = {}
 }
 
 pub struct Tunnel {
+    pub(crate) share: Option<crate::lan::Forwarder>,
     child: Child,
     _dir: tempfile::TempDir,
     #[cfg(windows)]
@@ -207,6 +208,7 @@ impl Tunnel {
             }
         });
         Ok(Self {
+            share: None,
             child,
             _dir: dir,
             #[cfg(windows)]
@@ -252,6 +254,7 @@ impl Tunnel {
 }
 impl Drop for Tunnel {
     fn drop(&mut self) {
+        self.share = None;
         let _ = self.child.kill();
         let _ = self.child.wait();
     }

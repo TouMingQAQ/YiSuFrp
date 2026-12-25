@@ -4,4 +4,5 @@ pub mod account;
 pub mod dpapi;
 #[cfg(windows)]
 mod job;
+pub mod lan;
 pub mod tunnel;

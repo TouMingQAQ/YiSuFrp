@@ -1,4 +1,7 @@
-use crate::tunnel::{Profile, Tunnel};
+use crate::{
+    lan::{self, Forwarder, Network},
+    tunnel::{Profile, Tunnel},
+};
 use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -167,6 +170,12 @@ impl Route {
     pub fn ready(&self) -> bool {
         self.tunnel.as_ref().is_some_and(|t| t.login && t.listening)
     }
+    pub fn shared(&self) -> bool {
+        self.tunnel
+            .as_ref()
+            .and_then(|t| t.share.as_ref())
+            .is_some_and(Forwarder::running)
+    }
     pub fn port(&self) -> u16 {
         self.tunnel.as_ref().map_or(self.pref.port, |t| t.port)
     }
@@ -226,6 +235,9 @@ fn probe(c: &mut Channel, id: &str) -> Result<String> {
     }
 }
 pub struct Session {
+    lan: Option<Network>,
+    check_network: Instant,
+    pub lan_error: Option<String>,
     pub routes: Vec<Route>,
     pub name: String,
     pub latency: Option<Duration>,
@@ -363,6 +375,9 @@ impl Session {
             }
         });
         let mut s = Self {
+            lan: None,
+            check_network: Instant::now(),
+            lan_error: None,
             path,
             prefs,
             routes: vec![],
@@ -423,6 +438,57 @@ impl Session {
             .is_err()
         }
     }
+    pub fn lan(&self) -> Option<&Network> {
+        self.lan.as_ref()
+    }
+
+    pub fn set_lan(&mut self, network: Option<Network>) {
+        self.lan_error = None;
+        self.stop_lan();
+        self.lan = network;
+        self.check_network = Instant::now();
+        self.update_lan();
+    }
+
+    fn stop_lan(&mut self) {
+        self.lan = None;
+        for route in &mut self.routes {
+            if let Some(t) = &mut route.tunnel {
+                t.share = None;
+            }
+        }
+    }
+
+    fn update_lan(&mut self) {
+        let Some(net) = &self.lan else { return };
+        if Instant::now() >= self.check_network {
+            self.check_network = Instant::now() + Duration::from_secs(3);
+            if !lan::networks().is_ok_and(|all| all.contains(net)) {
+                self.lan_error = Some("所选网络已不可用，局域网共享已关闭".into());
+                self.stop_lan();
+                return;
+            }
+        }
+        for route in &mut self.routes {
+            let Some(t) = &mut route.tunnel else { continue };
+            if !t.login || !t.listening {
+                t.share = None;
+                continue;
+            }
+            if t.share.is_none() {
+                t.share = Forwarder::start(net, t.port).ok();
+            }
+            if !t.share.as_ref().is_some_and(Forwarder::running) {
+                self.lan_error = Some(format!(
+                    "无法监听 {}:{}，已关闭全部共享，本机访问不受影响",
+                    net.ip, t.port
+                ));
+                self.stop_lan();
+                return;
+            }
+        }
+    }
+
     pub fn set(&mut self, i: usize, on: bool) -> Result<()> {
         if !on {
             let r = &mut self.routes[i];
@@ -446,6 +512,10 @@ impl Session {
             }
             let r = &mut self.routes[i];
             if r.port() != port && r.tunnel.is_some() {
+                if let Some(net) = &self.lan {
+                    TcpListener::bind((net.ip, port))
+                        .map_err(|_| "局域网端口被占用，已保留原映射")?;
+                }
                 TcpListener::bind((Ipv4Addr::LOCALHOST, port))
                     .map_err(|_| "端口被占用，已保留原映射")?;
                 r.tunnel = None
@@ -473,7 +543,12 @@ impl Session {
                 .and_then(|l| l.local_addr())
                 .map_err(|_| "没有可用端口")?
                 .port();
-            if self.routes.iter().all(|r| r.port() != port) {
+            if self.routes.iter().all(|r| r.port() != port)
+                && self
+                    .lan
+                    .as_ref()
+                    .is_none_or(|net| TcpListener::bind((net.ip, port)).is_ok())
+            {
                 self.routes[i].draft = port.to_string();
                 return self.set(i, true);
             }
@@ -497,7 +572,10 @@ impl Session {
                         self.sync(dir, false)
                     }
                 }
-                Err(mpsc::TryRecvError::Empty) => return Ok(()),
+                Err(mpsc::TryRecvError::Empty) => {
+                    self.update_lan();
+                    return Ok(());
+                }
                 Err(mpsc::TryRecvError::Disconnected) => {
                     return Err("连接已断开，请检查网络或账号授权");
                 }
