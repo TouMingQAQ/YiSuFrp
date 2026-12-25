@@ -44,7 +44,7 @@ fn run() -> Result<()> {
             yisufrp-tui                 打开交互界面\n\
             yisufrp-tui login 地址[:端口]  从标准输入读取令牌，验证后保存\n\
             yisufrp-tui run             使用已保存的登录信息持续运行并自动重连\n\
-            yisufrp-tui run --lan IPv4  同时将已启用的映射共享给指定网卡的同网段设备（无需令牌）\n\
+            yisufrp-tui run --lan IPv4  指定本机网卡，0.0.0.0 表示所有网卡（同网段免令牌）\n\
             yisufrp-tui networks        列出可共享的本机局域网地址\n\
             yisufrp-tui list            查看授权映射和服务端建议端口，不启动转发\n\
             yisufrp-tui logout          清除终端版的登录信息\n\
@@ -65,7 +65,7 @@ fn run() -> Result<()> {
         return Err("参数错误，请使用 --help 查看用法。令牌只从标准输入读取。".into());
     }
     if cmd == "networks" {
-        for net in lan::networks()? {
+        for net in lan::choices()? {
             println!("{}", net.label());
         }
         return Ok(());
@@ -111,9 +111,9 @@ fn run() -> Result<()> {
                 let ip = address
                     .parse::<std::net::Ipv4Addr>()
                     .map_err(|_| "--lan 需要本机局域网 IPv4 地址")?;
-                let network = lan::networks()?
+                let network = lan::choices()?
                     .into_iter()
-                    .find(|net| net.ip == ip)
+                    .find(|net| net.bind_ip() == ip)
                     .ok_or("未找到该局域网地址，请使用 networks 查看可用地址")?;
                 eprintln!(
                     "局域网共享 · {} · 同网段设备无需令牌即可访问已启用的映射",
@@ -188,7 +188,7 @@ fn clean(s: &str) -> String {
 }
 
 struct Client {
-    run_lan: Option<lan::Network>,
+    run_lan: Option<lan::Scope>,
     login: Credentials,
     session: Option<Session>,
     pending: Option<Receiver<std::result::Result<Authenticated, &'static str>>>,
@@ -295,7 +295,11 @@ impl Client {
         )];
         for r in &s.routes {
             let share = match s.lan() {
-                Some(net) if r.shared() => format!("  局域网 {}:{}", net.ip, r.port()),
+                Some(scope) if r.shared() => scope
+                    .networks()
+                    .iter()
+                    .map(|net| format!("  局域网 {}:{}", net.ip, r.port()))
+                    .collect::<String>(),
                 _ => String::new(),
             };
             lines.push(format!(

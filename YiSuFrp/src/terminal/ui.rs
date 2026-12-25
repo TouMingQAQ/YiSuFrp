@@ -72,7 +72,8 @@ struct View {
     remember: bool,
     table: TableState,
     edit: Option<(String, String)>,
-    lan_dialog: Option<(Vec<lan::Network>, usize)>,
+    lan_index: usize,
+    lan_dialog: Option<(Vec<lan::Scope>, usize)>,
 }
 
 pub fn run(store: &Store) -> Result<()> {
@@ -233,9 +234,11 @@ impl View {
         if let Some((all, selected)) = &mut self.lan_dialog {
             match key {
                 Key::Esc => self.lan_dialog = None,
+                Key::Char('0') => *selected = all.len() - 1,
                 Key::Up | Key::Left => *selected = (*selected + all.len() - 1) % all.len(),
                 Key::Down | Key::Right | Key::Tab => *selected = (*selected + 1) % all.len(),
                 Key::Enter => {
+                    self.lan_index = 0;
                     s.set_lan(Some(all[*selected].clone()));
                     self.lan_dialog = None;
                     c.message.clear();
@@ -279,7 +282,7 @@ impl View {
                 if s.lan().is_some() {
                     s.set_lan(None);
                 } else {
-                    match lan::networks() {
+                    match lan::choices() {
                         Ok(all) => self.lan_dialog = Some((all, 0)),
                         Err(e) => s.lan_error = Some(e.into()),
                     }
@@ -291,6 +294,12 @@ impl View {
                     c.login.token.clear();
                 }
                 c.message = "已断开。Ctrl+F 可清除已保存的登录记录。".into();
+            }
+            Key::Left | Key::Right if s.lan().is_some() => {
+                let count = s.lan().unwrap().networks().len();
+                self.lan_index =
+                    (self.lan_index + if key == Key::Left { count - 1 } else { 1 }) % count;
+                c.message.clear();
             }
             Key::Up => self.table.select_previous(),
             Key::Down => self.table.select_next(),
@@ -355,7 +364,7 @@ impl View {
         let scope = match s.lan() {
             Some(net) => format!(
                 "局域网共享  {}  ·  已共享 {} 项",
-                net.ip,
+                net.title(),
                 s.routes.iter().filter(|r| r.shared()).count()
             ),
             None => "仅本机访问".to_string(),
@@ -431,12 +440,14 @@ impl View {
                     if let Some(net) = s.lan()
                         && r.shared()
                     {
-                        return format!(
-                            "共享地址  {}:{}   ·   {}",
-                            net.ip,
-                            r.port(),
-                            clean(&r.mapping.name)
-                        );
+                        let nets = net.networks();
+                        let i = self.lan_index % nets.len();
+                        let more = if nets.len() > 1 {
+                            format!("  ←→ 切换 {}/{}", i + 1, nets.len())
+                        } else {
+                            String::new()
+                        };
+                        return format!("共享地址  {}:{}{more}", nets[i].ip, r.port());
                     }
                     format!(
                         "{} · 目标端口 {} · {}",
@@ -464,12 +475,17 @@ impl View {
             f.render_widget(Clear, popup);
             let info = vec![
                 Line::from(""),
-                Line::from(format!("  选择本机地址   {}/{}", *selected + 1, all.len())).fg(MUTED),
+                Line::from(format!(
+                    "  共享范围   {}/{}    0 所有网卡",
+                    *selected + 1,
+                    all.len()
+                ))
+                .fg(MUTED),
                 Line::from(format!("  {}", all[*selected].label())).fg(ICE),
                 Line::from(""),
                 Line::from("  同网段设备无需令牌即可访问全部已启用的映射，").fg(GOLD),
                 Line::from("  包括之后启用的映射。请仅在可信网络中开启。").fg(GOLD),
-                Line::from("  本次连接结束后自动关闭。").fg(MUTED),
+                Line::from("  保留 127.0.0.1，断开后自动关闭共享。").fg(MUTED),
                 Line::from(""),
                 Line::from("  ↑↓ 切换地址   Enter 开启共享   Esc 取消").fg(LILAC),
             ];

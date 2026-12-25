@@ -112,7 +112,8 @@ bindPort = {}
 }
 
 pub struct Tunnel {
-    pub(crate) share: Option<crate::lan::Forwarder>,
+    pub(crate) listener: Option<crate::lan::Forwarder>,
+    visitor_port: u16,
     child: Child,
     _dir: tempfile::TempDir,
     #[cfg(windows)]
@@ -141,7 +142,12 @@ impl Tunnel {
             fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700))
                 .map_err(|_| "无法设置目录权限")?;
         }
-        let cfg = p.config(port);
+        // Keep frpc on an internal loopback port. The client owns the user's
+        // port so it can switch to a wildcard socket without restarting STCP.
+        let visitor =
+            TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|_| "无法分配内部转发端口")?;
+        let visitor_port = visitor.local_addr().map_err(|_| "无法读取内部端口")?.port();
+        let cfg = p.config(visitor_port);
         for (name, content) in [
             ("visitor.toml", &cfg),
             ("device.key", &p.key),
@@ -163,7 +169,7 @@ impl Tunnel {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000);
         }
-        drop(listener);
+        drop(visitor);
         let mut child = cmd
             .spawn()
             .map_err(|_| "无法启动 frpc，请检查程序同目录的 frpc 文件")?;
@@ -177,6 +183,7 @@ impl Tunnel {
             }
         };
         let stdout = child.stdout.take().unwrap();
+        drop(listener);
         let (tx, events) = mpsc::channel();
         thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -208,7 +215,8 @@ impl Tunnel {
             }
         });
         Ok(Self {
-            share: None,
+            listener: None,
+            visitor_port,
             child,
             _dir: dir,
             #[cfg(windows)]
@@ -249,12 +257,24 @@ impl Tunnel {
         if self.child.try_wait().ok().flatten().is_some() {
             return Err("连接已结束，请检查服务地址、网络和设备授权");
         }
+        if !self.login || !self.listening {
+            self.listener = None;
+        } else if let Some(listener) = &self.listener {
+            if !listener.running() {
+                return Err("监听已停止，请检查本地端口后重试");
+            }
+        } else {
+            self.listener = Some(
+                crate::lan::Forwarder::start(self.port, self.visitor_port)
+                    .map_err(|_| "本地端口无法监听，请更换端口")?,
+            );
+        }
         Ok(())
     }
 }
 impl Drop for Tunnel {
     fn drop(&mut self) {
-        self.share = None;
+        self.listener = None;
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
