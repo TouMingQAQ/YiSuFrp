@@ -1,0 +1,131 @@
+# 客户端使用指南
+
+[← 返回 YiSuFrp 首页](../README.md) · [下载客户端](../README.md#下载客户端) · [局域网共享](#局域网共享) · [桌面版](#桌面版) · [终端版](#终端版) · [无人值守运行](#无人值守运行) · [systemd 用户服务](#systemd-用户服务)
+
+## 校验下载文件
+
+将 [SHA256SUMS.txt](https://github.com/TouMingQAQ/YiSuFrp/releases/latest/download/SHA256SUMS.txt) 和同一版本的安装包或压缩包放在同一目录，解压或运行前先校验文件。
+
+- Linux 执行 `sha256sum --check --ignore-missing SHA256SUMS.txt`，确认已下载的文件显示校验成功。
+- Windows 在 PowerShell 中执行 `Get-FileHash .\YiSuFrp-Setup-win-x64.exe -Algorithm SHA256`，将结果与校验文件中对应行的值比较。使用便携包时请替换文件名。
+
+## 首次连接
+
+向管理员获取业务入口和账号令牌。地址可填域名或 IPv4，省略端口时使用 `7000`。第一次登录会自动启用当时获授权的映射，以后新增的映射需要手动启用。
+
+看到「已监听」后，HTTP 服务可用浏览器打开，TCP 服务请在对应应用中填写 `127.0.0.1` 和本地端口。桌面版可点击「换端口」或手动修改后点击「应用」。客户端会按账号保存已应用的端口和启停状态。
+
+## 局域网共享
+
+默认仅监听 `127.0.0.1`。开启共享后，客户端在选定的私有 IPv4 地址上使用相同端口，只接受同网段的私有 IPv4 连接。无需修改 YiSuFrp 服务端的「外部连接」设置。
+
+> [!WARNING]
+> 同网段的其他设备无需 YiSuFrp 账号或令牌即可访问所有已启用的映射，包括之后启用的映射。目标应用自身的登录要求仍然有效。局域网设备到客户端之间的通信由应用协议保护，请仅在可信网络中共享。
+
+- **桌面版** 在连接页打开「局域网共享」，选择其他设备所在网络的本机地址并确认。点击「复制共享地址」可复制供其他设备访问的地址，原来的「复制」仍复制本机地址。
+- **终端版** 在端口映射页按 <kbd>L</kbd>，用方向键选择地址，按 <kbd>Enter</kbd> 开启或 <kbd>Esc</kbd> 取消。选中一条映射可查看其共享地址。再次按 <kbd>L</kbd> 关闭。
+- **无人值守** 先执行 `./yisufrp-tui networks` 列出可用地址，再执行 `./yisufrp-tui run --lan 192.168.1.20`，将示例 IP 替换为列出的本机地址，不含掩码。Windows 将程序名换为 `.\YiSuFrp-TUI.exe`。仅在明确传入 `--lan` 时随连接启动共享，自动重连后会再次尝试使用指定地址。
+
+例如，客户端局域网地址为 `192.168.1.20`，本地端口为 `18080`，其他设备可打开 `http://192.168.1.20:18080`。客户端本机仍可使用 `http://127.0.0.1:18080`。
+
+桌面版和交互式终端版的开关仅在本次连接期间生效。最小化或收起到托盘不会停止共享。关闭开关会断开现有共享连接，保留本机访问。所选网卡地址失效或共享端口监听失败时，客户端会关闭本次共享并显示原因。
+
+如果其他设备无法连接，先确认它们与所选地址在同一子网，再检查无线网络的客户端隔离和本机防火墙。客户端不会自动修改防火墙规则。
+
+<details>
+<summary>查看桌面版和终端版的共享界面</summary>
+
+![桌面版显示已共享的端口与复制共享地址按钮](./images/sharing.png)
+
+![终端版显示所选映射的共享地址和局域网开关快捷键](./images/terminal.png)
+
+</details>
+
+## 桌面版
+
+### Windows 安装与卸载
+
+运行安装向导后，可选择空文件夹或使用默认位置 `%LOCALAPPDATA%\Programs\YiSuFrp`。向导会添加开始菜单快捷方式，桌面快捷方式可取消。仅桌面版需要 OpenGL 2.0 或更高版本。
+
+重新安装或卸载前，请先退出终端版，并从系统托盘退出桌面版。再次运行安装包可以重新安装或卸载，也可以在 Windows 的“已安装的应用”中卸载。卸载保留 `%LOCALAPPDATA%\YiSuFrp` 中的本地端口偏好和加密登录记录。若不希望保留登录信息，请先在客户端断开连接，点击「清除记录」。
+
+同一 Windows 会话内，安装版和便携版共用一个桌面客户端实例。再次启动会唤出原窗口，包括已最小化或收起到托盘的窗口，保留现有连接和端口映射。需要完全退出时，请在托盘菜单选择「退出 YiSuFrp」。
+
+### Windows 自动登录
+
+Windows 桌面版默认勾选「记住地址和令牌」和「自动登录」。首次成功登录后，服务器地址（含端口）、令牌及自动登录设置由 Windows DPAPI 按当前用户加密，保存在 `%LOCALAPPDATA%\YiSuFrp\login.dat`。便携版和安装版共享最近一次成功登录的记录。登录失败、取消连接或导入旧版 JSON 配置不会覆盖它。
+
+- 下次启动只自动尝试一次。手动断开后不会立即重连，自动登录失败时可以在登录页更正地址或令牌。
+- 在登录页取消「自动登录」只保留自动填充。取消「记住地址和令牌」会立即删除保存的记录。「清除记录」还会重置输入框，不影响各账号的端口偏好。
+- 共用 Windows 账号时，建议在登录前取消「记住地址和令牌」。同一 Windows 用户下的其他进程也能使用该用户的 DPAPI 密钥。
+
+### Linux 桌面环境
+
+使用 x64 或 ARM64 的 64 位 Linux 桌面环境，支持 X11 和 Wayland。Debian / Ubuntu 可用以下命令安装运行库与中文字体并启动。请保留同目录中与客户端架构一致的 `frpc`。
+
+```bash
+sudo apt-get install libx11-6 libxcursor1 libxi6 libxrandr2 libxkbcommon-x11-0 libwayland-client0 libgl1 libegl1 libgl1-mesa-dri fonts-noto-cjk
+case "$(uname -m)" in
+  x86_64) arch=x64 ;;
+  aarch64) arch=arm64 ;;
+  *) echo "不支持的系统架构" >&2; exit 1 ;;
+esac
+tar -xzf "YiSuFrp-linux-$arch.tar.gz"
+./YiSuFrp/YiSuFrp
+```
+
+### 开机自启动
+
+登录页和连接页右上角的「开机自启动」默认关闭。打开后，当前用户登录 Windows 或支持 XDG 自启动的 Linux 桌面时会启动客户端。此开关与 Windows 的「自动登录」独立。Windows 使用当前用户的 Run 项，Linux 使用用户配置目录下的 `autostart/YiSuFrp.desktop`。移动或删除便携版前请先关闭开关，换到新目录后再开启。
+
+## 终端版
+
+终端版可在 SSH、Windows Terminal 或本机控制台中运行，无需 X11、Wayland 或 OpenGL。请完整解压并保留同目录的 `frpc`。建议使用支持中文的 UTF-8 终端，至少 54 列、16 行。
+
+- Windows 可从开始菜单打开 **YiSuFrp TUI**，或在程序目录运行 `.\YiSuFrp-TUI.exe`。
+- Linux x64 执行 `tar -xzf YiSuFrp-TUI-linux-x64.tar.gz`，ARM64 换用 `arm64` 包。进入 `cd YiSuFrp-TUI`，执行 `./yisufrp-tui`。
+
+| 操作 | 按键 |
+| --- | --- |
+| 切换地址与令牌输入框 | <kbd>Tab</kbd> |
+| 切换保存并自动登录 | <kbd>Ctrl</kbd> + <kbd>S</kbd> |
+| 清空当前输入 / 清除已保存的登录记录 | <kbd>Ctrl</kbd> + <kbd>U</kbd> / <kbd>Ctrl</kbd> + <kbd>F</kbd> |
+| 登录 / 修改并应用端口 | <kbd>Enter</kbd> |
+| 选择映射 / 启停映射 | <kbd>↑</kbd> <kbd>↓</kbd> / <kbd>空格</kbd> |
+| 自动选端口 / 重试 | <kbd>A</kbd> / <kbd>R</kbd> |
+| 打开或关闭[局域网共享](#局域网共享) | <kbd>L</kbd> |
+| 断开 / 退出连接页 | <kbd>D</kbd> / <kbd>Q</kbd> |
+| 退出客户端并停止转发 | <kbd>Ctrl</kbd> + <kbd>C</kbd> |
+
+### 无人值守运行
+
+以下示例使用 Linux。Windows 将 `./yisufrp-tui` 换成 `.\YiSuFrp-TUI.exe`。将示例域名换成实际业务入口。登录时按提示输入令牌，输入不会回显。也可通过标准输入管道传递令牌，避免把令牌写入命令参数或 Shell 历史。
+
+```bash
+./yisufrp-tui login server.example.com:7000
+./yisufrp-tui list
+./yisufrp-tui run
+```
+
+`login` 在验证成功后保存凭据。`list` 只查询授权和建议端口，不启动转发。`run` 在前台持续运行，使用已保存的端口和启停状态，断线后自动重连。需要修改端口时，先停止 `run` 再打开 TUI。一个配置目录同时只能运行一个 TUI 或 `run` 实例。桌面版和终端版共用同一账号的端口偏好，请避免同时占用同一个端口。
+
+#### 登录记录
+
+终端版单独保存登录记录。Windows 使用当前用户的 DPAPI 加密保存到 `%LOCALAPPDATA%\YiSuFrp\tui.dat`。Linux **明文保存**到 `$XDG_CONFIG_HOME/YiSuFrp/tui.json`（默认 `~/.config/YiSuFrp/tui.json`），文件权限为 `0600`。请保护该文件。断开后在登录页按 Ctrl+F，或退出后执行 `./yisufrp-tui logout` 可清除登录记录，保留端口偏好。
+
+### systemd 用户服务
+
+在已解压的 `YiSuFrp-TUI` 目录里执行以下命令。已保存登录信息的用户可跳过 `login`。启用服务前请先退出交互界面。
+
+```bash
+install -d "$HOME/.local/lib/YiSuFrp-TUI" "$HOME/.config/systemd/user"
+install -m755 yisufrp-tui frpc "$HOME/.local/lib/YiSuFrp-TUI/"
+install -m644 frp-LICENSE "$HOME/.local/lib/YiSuFrp-TUI/"
+install -m644 yisufrp-tui.service "$HOME/.config/systemd/user/"
+./yisufrp-tui login server.example.com:7000
+systemctl --user daemon-reload
+systemctl --user enable --now yisufrp-tui.service
+journalctl --user -u yisufrp-tui.service -f
+```
+
+使用 `systemctl --user disable --now yisufrp-tui.service` 停止并取消自启。需要在无人登录时也随系统启动，可按本机权限设置执行 `loginctl enable-linger "$USER"`，该设置影响此用户的所有用户服务。
