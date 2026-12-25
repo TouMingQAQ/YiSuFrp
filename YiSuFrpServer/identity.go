@@ -21,6 +21,7 @@ type Device struct {
 	Grants          []string
 	ID, Name, CA    string
 	Digest          []byte
+	SealedToken     []byte `json:",omitempty"`
 	Cert, Key       string
 	Issued, Expires time.Time
 }

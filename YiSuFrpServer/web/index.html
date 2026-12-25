@@ -277,6 +277,10 @@
           <div id="grants"></div>
         </fieldset>
         <p id="warning"></p>
+        <label id="verify" hidden>管理员密码
+          <input id="admin-password" type="password" placeholder="输入管理后台的登录密码"
+            autocomplete="off" required disabled />
+        </label>
         <p id="form-error" role="alert"></p>
         <div class="actions">
           <button id="cancel" type="button">取消</button
@@ -330,8 +334,8 @@
     </dialog>
     <dialog id="issued" aria-labelledby="issued-title">
       <h2 id="issued-title">账号令牌已生成</h2>
-      <p>仅显示一次。请将令牌安全地交给对应用户。</p>
-      <textarea aria-label="账号令牌" id="token" rows="4" readonly></textarea>
+      <p>请仅通过可信渠道发送给对应用户。此窗口将在 60 秒后自动关闭。</p>
+      <textarea aria-label="账号令牌" id="token" rows="4" readonly spellcheck="false" autocomplete="off"></textarea>
       <div class="actions">
         <button id="done">关闭</button><button id="copy" class="primary">复制令牌</button>
       </div>

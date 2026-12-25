@@ -1,0 +1,188 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="YiSuFrp 安装向导" Width="586" SizeToContent="Height"
+        WindowStartupLocation="CenterScreen" WindowStyle="None" ResizeMode="NoResize"
+        AllowsTransparency="True" Background="Transparent" Foreground="#292942"
+        FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display">
+  <Window.Resources>
+    <SolidColorBrush x:Key="Muted" Color="#666B86"/>
+    <SolidColorBrush x:Key="Purple" Color="#6653C2"/>
+    <Style TargetType="Button">
+      <Setter Property="Background" Value="White"/>
+      <Setter Property="Foreground" Value="#57489B"/>
+      <Setter Property="BorderBrush" Value="#CDD1E6"/>
+      <Setter Property="Height" Value="40"/>
+      <Setter Property="Padding" Value="17,0"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Box" Background="{TemplateBinding Background}" CornerRadius="9"
+                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
+                    Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Box" Property="Opacity" Value="0.82"/>
+                <Setter TargetName="Box" Property="BorderBrush" Value="#9A89E5"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="Box" Property="Opacity" Value="0.66"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Box" Property="BorderBrush" Value="#403393"/>
+                <Setter TargetName="Box" Property="BorderThickness" Value="2"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="Box" Property="Opacity" Value="0.45"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="WindowButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Width" Value="34"/>
+      <Setter Property="Height" Value="32"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+      <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>
+      <Setter Property="FontSize" Value="12"/>
+    </Style>
+    <Style TargetType="CheckBox">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <StackPanel Orientation="Horizontal">
+              <Border Name="Mark" BorderBrush="#ADB2CE" Background="White" BorderThickness="1"
+                      CornerRadius="5" Width="18" Height="18">
+                <Path Name="Tick" Data="M 4,8 L 7,11 L 12,5" Stroke="White" StrokeThickness="2"
+                      StrokeLineJoin="Round" Visibility="Hidden"/>
+              </Border>
+              <ContentPresenter Margin="9,0,0,0" VerticalAlignment="Center"/>
+            </StackPanel>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Mark" Property="Background" Value="{StaticResource Purple}"/>
+                <Setter TargetName="Mark" Property="BorderBrush" Value="{StaticResource Purple}"/>
+                <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
+              </Trigger>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Mark" Property="BorderBrush" Value="{StaticResource Purple}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+
+  <Border Background="#F5F6FB" BorderThickness="1" BorderBrush="#CACDE1" CornerRadius="17">
+    <StackPanel Margin="24,0">
+      <DockPanel Name="TitleArea" Background="Transparent" Height="82">
+        <Image RenderOptions.BitmapScalingMode="HighQuality" Name="Logo" Width="40" Height="40"/>
+        <TextBlock FontSize="23" FontWeight="Bold" Text="YiSuFrp" Margin="10,0" VerticalAlignment="Center"/>
+        <Border CornerRadius="6" Background="#F0EDFF" Padding="9,4" VerticalAlignment="Center">
+          <TextBlock Text="安装向导" FontSize="12" Foreground="{StaticResource Purple}" FontWeight="SemiBold"/>
+        </Border>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+          <Button Name="Minimize" Style="{StaticResource WindowButton}" Content="&#xE921;"
+                  ToolTip="最小化" AutomationProperties.Name="最小化"/>
+          <Button Name="Close" Style="{StaticResource WindowButton}" Content="&#xE8BB;"
+                  ToolTip="关闭" AutomationProperties.Name="关闭"/>
+        </StackPanel>
+      </DockPanel>
+
+      <Border Background="White" CornerRadius="15" BorderBrush="#E0E2F0" BorderThickness="1"
+              Padding="26,24" MinHeight="264">
+        <StackPanel VerticalAlignment="Center">
+          <DockPanel>
+            <TextBlock Name="Heading" Text="安装客户端" FontSize="23" FontWeight="Bold" VerticalAlignment="Center"/>
+            <Border Background="#E6F4FF" CornerRadius="14" Padding="11,5" HorizontalAlignment="Right" VerticalAlignment="Center">
+              <TextBlock Name="Version" FontSize="12" FontWeight="SemiBold" Foreground="#236391"/>
+            </Border>
+          </DockPanel>
+          <TextBlock Name="Description" Margin="0,9,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"
+                     LineHeight="23" Text="通过 127.0.0.1 和本地端口访问授权服务，无需安装虚拟网卡。"/>
+          <StackPanel Name="Options" Margin="0,25,0,0">
+            <DockPanel>
+              <TextBlock Name="FolderLabel" Text="安装位置" FontWeight="SemiBold"/>
+              <TextBlock Name="Size" FontSize="13" HorizontalAlignment="Right" Foreground="{StaticResource Muted}"/>
+            </DockPanel>
+            <DockPanel Margin="0,9,0,20">
+              <Button Name="Browse" DockPanel.Dock="Right" Margin="10,0,0,0" Content="浏览…" Height="42"/>
+              <Border CornerRadius="9" BorderThickness="1" Padding="12,0" Height="42">
+                <Border.Style>
+                  <Style TargetType="Border">
+                    <Setter Property="BorderBrush" Value="#CDD1E6"/>
+                    <Style.Triggers>
+                      <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                        <Setter Property="BorderBrush" Value="#6653C2"/>
+                      </Trigger>
+                    </Style.Triggers>
+                  </Style>
+                </Border.Style>
+                <DockPanel>
+                  <Path Data="M 1,4 L 7,4 L 9,6 L 19,6 L 19,17 L 1,17 Z M 1,8 L 19,8"
+                        Width="20" Height="20" Stroke="#6653C2" StrokeThickness="1.5"
+                        StrokeLineJoin="Round" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                  <TextBox Name="Folder" Padding="0" Background="Transparent" BorderThickness="0"
+                           AutomationProperties.Name="安装位置" VerticalContentAlignment="Center"
+                           SelectionBrush="#A498EA" Foreground="#292942" FontSize="13"/>
+                </DockPanel>
+              </Border>
+            </DockPanel>
+            <CheckBox Foreground="#292942" Name="DesktopLink" Content="创建桌面快捷方式" IsChecked="True" HorizontalAlignment="Left"/>
+          </StackPanel>
+          <StackPanel Name="Progress" Visibility="Collapsed" Margin="0,28,0,0">
+            <Border Height="8" Background="#F0EDFF" CornerRadius="4" ClipToBounds="True">
+              <Border Width="142" CornerRadius="4" Background="#6653C2" HorizontalAlignment="Left">
+                <Border.RenderTransform><TranslateTransform X="0"/></Border.RenderTransform>
+                <Border.Triggers>
+                  <EventTrigger RoutedEvent="Loaded">
+                    <BeginStoryboard>
+                      <Storyboard>
+                        <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)"
+                                         From="0" To="340" Duration="0:0:1.1" AutoReverse="True" RepeatBehavior="Forever"/>
+                      </Storyboard>
+                    </BeginStoryboard>
+                  </EventTrigger>
+                </Border.Triggers>
+              </Border>
+            </Border>
+            <TextBlock Text="请稍候，完成后会自动更新此页面。" Margin="0,14,0,0" Foreground="{StaticResource Muted}"/>
+          </StackPanel>
+          <Border Name="Result" Visibility="Collapsed" Background="#F0F7FF" Margin="0,24,0,0"
+                  CornerRadius="10" Padding="16">
+            <DockPanel>
+              <TextBlock Text="&#xE73E;" FontFamily="Segoe MDL2 Assets" FontSize="20"
+                         VerticalAlignment="Center" Foreground="#236391" Margin="0,0,12,0"/>
+              <TextBlock Name="ResultText" Foreground="#236391" TextWrapping="Wrap" LineHeight="22"/>
+            </DockPanel>
+          </Border>
+          <TextBlock Name="Error" Visibility="Collapsed" TextWrapping="Wrap" Foreground="#B63952"
+                     Margin="0,14,0,0" LineHeight="21" AutomationProperties.LiveSetting="Assertive"/>
+        </StackPanel>
+      </Border>
+
+      <DockPanel Height="86">
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <Path Data="M 8,1 L 14,3 L 13,10 L 11,13 L 8,15 L 5,13 L 3,10 L 2,3 Z M 5,7 L 7,9.5 L 11,5.5"
+                Width="16" Height="16" Stroke="#B58538" StrokeThickness="1.5" StrokeLineJoin="Round"/>
+          <TextBlock Foreground="{StaticResource Muted}" Text="仅当前用户" FontSize="13" Margin="6,0,0,0"/>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+          <Button Name="Remove" Content="卸载" Visibility="Collapsed" Foreground="#B63952" Margin="0,0,10,0"/>
+          <Button Name="Cancel" Content="取消" MinWidth="82" IsCancel="True"/>
+          <Button Name="Primary" Content="开始安装" IsDefault="True" MinWidth="120" Margin="10,0,0,0"
+                  Foreground="White" FontWeight="SemiBold" BorderBrush="Transparent" Background="{StaticResource Purple}"/>
+        </StackPanel>
+      </DockPanel>
+    </StackPanel>
+  </Border>
+</Window>

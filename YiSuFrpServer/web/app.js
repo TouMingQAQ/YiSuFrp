@@ -159,6 +159,7 @@ $("listen-toggle").onclick = () => {
   const listen = enable ? "0.0.0.0" : "127.0.0.1";
   const cancel = info.actual === listen;
   action = { type: "listen", listen };
+  $("confirm").hidden = false;
   $("form-error").textContent = "";
   $("confirm").classList.remove("danger");
   $("heading").textContent = cancel
@@ -237,6 +238,7 @@ async function refresh() {
       badge(r.cells[1], a.online ? "ready" : status === "已过期" ? "error" : "disabled");
       for (const [type, label] of [
         ["edit", "编辑"],
+        ["token", "查看令牌"],
         ["reset", "重置令牌"],
         ["delete", "删除"],
       ]) {
@@ -268,6 +270,7 @@ function show(type, a) {
     "remove-mapping": "删除映射",
     create: "添加账号",
     edit: "编辑账号",
+    token: "查看当前令牌",
     reset: "重置令牌",
     delete: "删除账号",
     pause: state.paused ? "恢复隧道" : "暂停隧道",
@@ -275,6 +278,10 @@ function show(type, a) {
   $("form-error").textContent = "";
   $("confirm").classList.toggle("danger", ["delete", "remove-mapping", "reset"].includes(type));
   $("heading").textContent = title;
+  const viewing = type === "token";
+  $("confirm").hidden = viewing && !a.tokenReady;
+  $("verify").hidden = $("admin-password").disabled = !viewing || !a.tokenReady;
+  $("cancel").textContent = $("confirm").hidden ? "关闭" : "取消";
   $("confirm").textContent = type === "edit" ? "保存" : title;
   $("input").hidden = !["create", "edit"].includes(type);
   $("name").required = !$("input").hidden;
@@ -299,12 +306,25 @@ function show(type, a) {
     "remove-mapping": "将删除「" + a?.name + "」并移除所有相关授权。",
     create: "创建后将自动生成令牌，有效期一年。",
     edit: "取消授权会立即断开对应映射，其他映射继续运行。",
+    token: a?.legacy
+      ? "此账号使用旧版配置，没有可查看的令牌。"
+      : a?.tokenReady
+        ? "验证管理员身份后，即可查看「" + a.name + "」的令牌。查看不会断开连接或更改令牌。"
+        : new Date(a?.expires) < new Date()
+          ? "旧版仅保存了摘要，此令牌已过期。请重置令牌后再分发。"
+          : "旧版仅保存了令牌摘要。「" + a?.name + "」下次用原令牌成功登录后即可查看，无需重置。",
     reset: "“" + a?.name + "”的旧凭据将失效，该账号的所有连接将立即断开。",
     delete: "将删除“" + a?.name + "”并断开该账号的所有连接。此操作无法撤销。",
     pause: state.paused ? "将恢复接入服务。" : "将断开所有连接，保留账号。",
   }[type];
   $("modal").showModal();
+  if (!$("verify").hidden) $("admin-password").focus();
 }
+$("modal").onclose = () => {
+  $("admin-password").value = "";
+  $("verify").hidden = $("admin-password").disabled = true;
+  $("cancel").textContent = "取消";
+};
 $("form").onsubmit = async (e) => {
   e.preventDefault();
   if (busy) return;
@@ -314,6 +334,16 @@ $("form").onsubmit = async (e) => {
   $("confirm").disabled = true;
   const { type, id, paused, item } = action;
   try {
+    if (type === "token") {
+      if (!item.tokenReady) return;
+      const pending = request("token", { id, password: $("admin-password").value });
+      $("admin-password").value = "";
+      const result = await pending;
+      if (!$("modal").open) return;
+      $("modal").close();
+      displayToken(result.token, "当前令牌 · " + item.name);
+      return;
+    }
     if (type === "listen") {
       await request("listen", { listen: action.listen });
       $("modal").close();
@@ -328,9 +358,7 @@ $("form").onsubmit = async (e) => {
     $("modal").close();
     $("notice").hidden = true;
     if (result?.token) {
-      $("token").value = result.token;
-      $("copy").textContent = "复制令牌";
-      $("issued").showModal();
+      displayToken(result.token, "账号令牌已生成");
     } else if (type === "toggle" || type === "remove-mapping") notice("映射已更新");
     else
       notice(
@@ -343,6 +371,7 @@ $("form").onsubmit = async (e) => {
             : "账号已删除",
       );
   } catch (e) {
+    if (type === "token") $("admin-password").focus();
     if ($("modal").open) $("form-error").textContent = e.message;
     else notice(e.message, true);
   } finally {
@@ -351,6 +380,14 @@ $("form").onsubmit = async (e) => {
     await refresh();
   }
 };
+let tokenTimer;
+function displayToken(token, title) {
+  $("issued-title").textContent = title;
+  $("token").value = token;
+  $("copy").textContent = "复制令牌";
+  $("issued").showModal();
+  tokenTimer = setTimeout(() => $("issued").close(), 60000);
+}
 $("copy").onclick = async () => {
   try {
     await navigator.clipboard.writeText($("token").value);
@@ -361,8 +398,14 @@ $("copy").onclick = async () => {
   }
 };
 $("issued").onclose = () => {
+  clearTimeout(tokenTimer);
   $("token").value = "";
 };
+window.addEventListener("pagehide", () => {
+  $("admin-password").value = $("token").value = "";
+  $("modal").close();
+  $("issued").close();
+});
 $("done").onclick = () => {
   $("token").value = "";
   $("issued").close();
@@ -373,7 +416,7 @@ $("cancel").onclick = () => $("modal").close();
 $("reload").onclick = refresh;
 refresh();
 setInterval(() => {
-  if (!busy && !$("modal").open && !$("route-dialog").open) refresh();
+  if (!busy && !document.querySelector("dialog[open]")) refresh();
 }, 3000);
 
 $("logout").onclick = async () => {

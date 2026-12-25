@@ -1,5 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod account;
+#[cfg(windows)]
+mod login;
 mod theme;
 mod tunnel;
 use theme::*;
@@ -14,12 +16,14 @@ use std::{
 };
 use tunnel::Profile;
 
+const DEFAULT_SERVER: &str = "127.0.0.1:7000";
+
 fn main() -> eframe::Result {
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(concat!("YiSuFrp ", env!("CARGO_PKG_VERSION")))
             .with_icon(eframe::icon_data::from_png_bytes(ICON).expect("YiSu icon"))
-            .with_inner_size([544., 536.])
+            .with_inner_size([544., 572.])
             .with_min_inner_size([500., 500.])
             .with_drag_and_drop(true),
         ..Default::default()
@@ -30,26 +34,40 @@ fn main() -> eframe::Result {
         Box::new(|cc| {
             let ctx = &cc.egui_ctx;
             theme::configure(ctx);
-            let mut app = App {
-                server: "127.0.0.1:7000".into(),
-                #[cfg(windows)]
-                tray: windows::Tray::create(cc),
-                icon: theme::texture(ctx, "icon", ICON),
-                profile: None,
-                session: None,
-                pending: None,
-                checking: None,
-                token: String::new(),
-                message: String::new(),
-                quitting: false,
-                error: false,
-            };
+            let mut app = App::new(ctx);
+            #[cfg(windows)]
+            {
+                app.tray = windows::Tray::create(cc);
+            }
             if let Some(path) = std::env::args_os().nth(1) {
-                app.import(Path::new(&path))
+                app.import(Path::new(&path));
+            } else {
+                #[cfg(windows)]
+                app.restore_login();
             }
             Ok(Box::new(app))
         }),
     )
+}
+
+#[cfg(windows)]
+struct LoginOptions {
+    store: login::Store,
+    remember: bool,
+    auto_login: bool,
+    has_record: bool,
+}
+
+#[cfg(windows)]
+impl Default for LoginOptions {
+    fn default() -> Self {
+        Self {
+            store: login::Store::current_user(),
+            remember: true,
+            auto_login: true,
+            has_record: false,
+        }
+    }
 }
 
 struct App {
@@ -59,6 +77,9 @@ struct App {
     pending: Option<Receiver<Result<Session, &'static str>>>,
     server: String,
     token: String,
+    automatic: bool,
+    #[cfg(windows)]
+    saved: LoginOptions,
     #[cfg(windows)]
     tray: Option<windows::Tray>,
     quitting: bool,
@@ -205,6 +226,131 @@ fn mapping_row(ui: &mut egui::Ui, r: &mut account::Route, checking: bool) -> Opt
 }
 
 impl App {
+    fn new(ctx: &egui::Context) -> Self {
+        Self {
+            server: DEFAULT_SERVER.into(),
+            #[cfg(windows)]
+            saved: LoginOptions::default(),
+            automatic: false,
+            #[cfg(windows)]
+            tray: None,
+            icon: theme::texture(ctx, "icon", ICON),
+            profile: None,
+            session: None,
+            pending: None,
+            checking: None,
+            token: String::new(),
+            message: String::new(),
+            quitting: false,
+            error: false,
+        }
+    }
+
+    #[cfg(windows)]
+    fn restore_login(&mut self) {
+        match self.saved.store.load() {
+            Ok(Some(login)) => {
+                self.server = login.server;
+                self.token = login.token;
+                self.saved.has_record = true;
+                self.saved.auto_login = login.auto_login;
+                if login.auto_login {
+                    self.automatic = true;
+                    self.connect();
+                }
+            }
+            Ok(None) => {}
+            Err(_) => {
+                self.saved.has_record = true;
+                self.saved.auto_login = false;
+                self.say("无法读取已保存的登录信息，请重新登录或清除记录。", true);
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    fn save_login(&mut self) {
+        if !self.saved.remember || self.automatic {
+            return;
+        }
+        let login = login::Login {
+            server: self.server.trim().to_owned(),
+            token: self.token.trim().to_owned(),
+            auto_login: self.saved.auto_login,
+        };
+        if self.saved.store.save(&login).is_ok() {
+            self.saved.has_record = true;
+        } else {
+            self.say("已连接，但无法保存登录信息，请检查本机目录权限。", true);
+        }
+    }
+
+    #[cfg(windows)]
+    fn login_options(&mut self, ui: &mut egui::Ui) {
+        if self.profile.is_some() {
+            return;
+        }
+        ui.add_space(6.);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().icon_width = 17.;
+            ui.spacing_mut().icon_width_inner = 10.;
+            ui.spacing_mut().icon_spacing = 6.;
+            ui.spacing_mut().item_spacing.x = 16.;
+            let widgets = &mut ui.visuals_mut().widgets;
+            for style in [
+                &mut widgets.inactive,
+                &mut widgets.hovered,
+                &mut widgets.active,
+            ] {
+                style.corner_radius = 5.into();
+                style.bg_fill = PALE;
+                style.fg_stroke = Stroke::new(1.8_f32, VIOLET);
+            }
+            let remember = ui
+                .checkbox(&mut self.saved.remember, "记住地址和令牌")
+                .on_hover_text(
+                    "登录成功后，用当前 Windows 用户的密钥加密保存。取消勾选会删除已保存的记录。",
+                );
+            let auto = ui.add_enabled(
+                self.saved.remember,
+                egui::Checkbox::new(&mut self.saved.auto_login, "启动时自动登录"),
+            );
+            let clear = self.saved.has_record
+                && ui
+                    .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.link("清除记录")
+                            .on_hover_text("清除地址和令牌，保留端口偏好")
+                            .clicked()
+                    })
+                    .inner;
+            if clear || (remember.changed() && !self.saved.remember) {
+                if self.saved.has_record && self.saved.store.forget().is_err() {
+                    self.saved.remember = true;
+                    self.say("无法清除登录记录，请检查本机目录权限。", true);
+                    return;
+                }
+                self.saved.has_record = false;
+                self.saved.remember = false;
+                self.saved.auto_login = false;
+                if clear {
+                    self.server = DEFAULT_SERVER.into();
+                    self.token.clear();
+                    self.say("已清除登录记录。", false);
+                }
+            } else if auto.changed()
+                && self.saved.has_record
+                && self
+                    .saved
+                    .store
+                    .set_auto_login(self.saved.auto_login)
+                    .is_err()
+            {
+                self.saved.auto_login = !self.saved.auto_login;
+                self.say("无法更改自动登录设置，请重新登录或清除记录。", true);
+            }
+        });
+    }
+
     fn busy(&self) -> bool {
         self.pending.is_some() || self.session.is_some()
     }
@@ -228,6 +374,11 @@ impl App {
     }
     fn disconnect(&mut self) {
         self.pending = None;
+        self.automatic = false;
+        #[cfg(windows)]
+        if !self.saved.remember {
+            self.token.clear();
+        }
         self.session = None;
         self.checking = None;
         self.say("已断开连接", false)
@@ -257,6 +408,8 @@ impl App {
             self.pending = None;
             match r {
                 Ok(s) => {
+                    #[cfg(windows)]
+                    self.save_login();
                     self.session = Some(s);
                     if ctx.content_rect().width() < 780. {
                         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
@@ -264,8 +417,10 @@ impl App {
                         )));
                     }
                 }
+                Err(e) if self.automatic => self.say(&format!("自动登录失败：{e}"), true),
                 Err(e) => self.say(e, true),
             }
+            self.automatic = false;
         }
         if let Some(s) = &mut self.session
             && let Err(e) = s.poll()
@@ -450,6 +605,12 @@ impl App {
                         if token.changed() {
                             self.profile = None;
                         }
+                        #[cfg(windows)]
+                        self.login_options(ui);
+                        // A forgotten token must not be recoverable via Ctrl+Z.
+                        if self.token.is_empty() && !token.has_focus() {
+                            egui::text_edit::TextEditState::default().store(ui.ctx(), token.id);
+                        }
                         let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
                         if enter && address.lost_focus() {
                             token.request_focus();
@@ -472,7 +633,14 @@ impl App {
                     }
                 }
                 if self.pending.is_some() {
-                    ui.colored_label(GOLD, "正在验证服务器和账号…");
+                    ui.colored_label(
+                        GOLD,
+                        if self.automatic {
+                            "正在使用已保存的账号自动登录…"
+                        } else {
+                            "正在验证服务器和账号…"
+                        },
+                    );
                 } else if !self.message.is_empty() {
                     ui.colored_label(if self.error { RED } else { MUTED }, &self.message);
                 }
@@ -593,7 +761,7 @@ impl eframe::App for App {
                 let top = if connected {
                     22.
                 } else {
-                    ((screen.height() - 426.) / 2.).max(14.)
+                    ((screen.height() - 464.) / 2.).max(14.)
                 };
                 let content = egui::Rect::from_min_size(
                     egui::pos2(screen.center().x - width / 2., screen.top() + top),

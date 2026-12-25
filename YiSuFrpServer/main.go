@@ -94,9 +94,10 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		mappingInput
-		Listen string
-		Grants *[]string
-		Paused *bool
+		Password string
+		Listen   string
+		Grants   *[]string
+		Paused   *bool
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&in) != nil {
 		http.Error(w, "请求格式错误", 400)
@@ -124,7 +125,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		a.saveMapping(w, s, in.mappingInput, op == "/api/remove-mapping")
 		return
 	}
-	if op == "/api/edit" || op == "/api/reset" || op == "/api/delete" {
+	if op == "/api/edit" || op == "/api/reset" || op == "/api/delete" || op == "/api/token" {
 		if index < 0 {
 			http.Error(w, "账号不存在", 404)
 			return
@@ -154,6 +155,28 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	switch op {
+	case "/api/token":
+		if !a.credentials("admin", in.Password) {
+			http.Error(w, "管理员密码不正确，请重新输入。", 403)
+			return
+		}
+		d := s.Devices[index]
+		if len(d.Digest) == 0 {
+			http.Error(w, "此账号使用旧版配置，没有可查看的令牌。", 409)
+			return
+		}
+		if len(d.SealedToken) == 0 {
+			http.Error(w, "旧版仅保存了令牌摘要。用户下次用原令牌成功登录后即可查看。", 409)
+			return
+		}
+		token, err = s.currentToken(d)
+		if err != nil {
+			http.Error(w, "无法读取令牌，请检查数据目录中的 token-view.key 和状态文件。", 500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]string{"token": token})
+		return
 	case "/api/create":
 		if len(s.Devices) >= 64 {
 			http.Error(w, "最多支持 64 个账号", 400)
@@ -163,7 +186,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		if in.Grants != nil {
 			d.Grants = slices.Clone(*in.Grants)
 		}
-		token, err = issueToken(&d, s.Server.CA)
+		token, err = s.issueToken(&d)
 		s.Devices = append(s.Devices, d)
 	case "/api/edit":
 		s.Devices[index].Name = in.Name
@@ -171,7 +194,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			s.Devices[index].Grants = slices.Clone(*in.Grants)
 		}
 	case "/api/reset":
-		token, err = issueToken(&s.Devices[index], s.Server.CA)
+		token, err = s.issueToken(&s.Devices[index])
 	case "/api/delete":
 		s.Devices = append(s.Devices[:index], s.Devices[index+1:]...)
 	case "/api/pause":
@@ -185,7 +208,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		http.Error(w, "令牌签发失败", 500)
+		http.Error(w, "令牌签发失败，请检查数据目录权限和 token-view.key。", 500)
 		return
 	}
 	if err = s.save(); err != nil {

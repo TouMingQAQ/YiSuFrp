@@ -3,12 +3,10 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -153,9 +151,10 @@ func (g *gateway) login(raw net.Conn, c *tls.Conn, multi bool) {
 	if _, err := io.ReadFull(c, secret[:]); err != nil {
 		return
 	}
-	digest := sha256.Sum256(secret[:])
 	a := g.app
-	if !a.signIn(raw, digest[:], multi) {
+	ok := a.signIn(raw, secret, multi)
+	clear(secret[:])
+	if !ok {
 		io.WriteString(c, "null\n")
 		return
 	}
@@ -238,14 +237,15 @@ func (a *App) track(raw net.Conn, d Device, v session) {
 	a.sessions[raw] = v
 }
 
-func (a *App) signIn(raw net.Conn, hash []byte, multi bool) bool {
+func (a *App) signIn(raw net.Conn, secret [32]byte, multi bool) bool {
+	hash := sha256.Sum256(secret[:])
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.state.Paused {
 		return false
 	}
-	for _, d := range a.state.Devices {
-		if !time.Now().Before(d.Expires) || len(hash) != 32 || subtle.ConstantTimeCompare(hash, d.Digest) != 1 {
+	for i, d := range a.state.Devices {
+		if !time.Now().Before(d.Expires) || subtle.ConstantTimeCompare(hash[:], d.Digest) != 1 {
 			continue
 		}
 		v := session{Control: true}
@@ -256,6 +256,9 @@ func (a *App) signIn(raw net.Conn, hash []byte, multi bool) bool {
 				return false
 			}
 			v.Mapping = legacyID
+		}
+		if len(d.SealedToken) == 0 {
+			a.state.migrateToken(i, secret[:])
 		}
 		a.track(raw, d, v)
 		return true
@@ -408,7 +411,10 @@ func (a *App) status() map[string]any {
 			}
 			online = append(online, map[string]any{"mappings": routes, "name": d.Name, "ip": v.IP, "port": v.Port, "since": v.Start})
 		}
-		accounts = append(accounts, map[string]any{"grants": d.Grants, "id": d.ID, "name": d.Name, "issued": d.Issued, "expires": d.Expires, "online": count, "legacy": len(d.Digest) == 0})
+		accounts = append(accounts, map[string]any{
+			"grants": d.Grants, "id": d.ID, "name": d.Name, "issued": d.Issued, "expires": d.Expires,
+			"online": count, "legacy": len(d.Digest) == 0, "tokenReady": len(d.SealedToken) != 0,
+		})
 	}
 	sort.Slice(online, func(i, j int) bool { return online[i]["since"].(time.Time).Before(online[j]["since"].(time.Time)) })
 	mappings, status := a.mappingStatus()
@@ -417,29 +423,4 @@ func (a *App) status() map[string]any {
 		target = net.JoinHostPort(m.Host, strconv.Itoa(m.TargetPort))
 	}
 	return map[string]any{"listen": a.listenStatus(), "mappings": mappings, "version": version, "endpoint": net.JoinHostPort(a.state.Host, strconv.Itoa(a.port)), "target": target, "status": status, "paused": a.state.Paused, "accounts": accounts, "connections": online}
-}
-
-func issueToken(d *Device, ca string) (string, error) {
-	now := time.Now().UTC()
-	keys, err := issue(d.ID, "", now)
-	if err != nil {
-		return "", err
-	}
-	block, _ := pem.Decode([]byte(ca))
-	if block == nil {
-		return "", fmt.Errorf("invalid issuer")
-	}
-	pin := sha256.Sum256(block.Bytes)
-	var secret [32]byte
-	if _, err = rand.Read(secret[:]); err != nil {
-		return "", err
-	}
-	digest := sha256.Sum256(secret[:])
-	d.Digest = digest[:]
-	d.Cert = keys.Cert
-	d.Key = keys.Key
-	d.CA = keys.CA
-	d.Issued = now
-	d.Expires = now.AddDate(1, 0, 0)
-	return "ys2_" + base64.RawURLEncoding.EncodeToString(append(pin[:], secret[:]...)), nil
 }

@@ -601,6 +601,10 @@ legend {
   color: #425e80;
   padding: 10px 14px;
 }
+#verify {
+  display: block;
+  margin-top: 18px;
+}
 #token {
   font-family: Consolas, monospace;
   resize: vertical;
@@ -709,6 +713,15 @@ legend {
   }
   td button {
     min-height: 36px;
+  }
+  #rows td:last-child {
+    flex-wrap: wrap;
+  }
+  #rows td:last-child::before {
+    display: none;
+  }
+  #rows td button {
+    padding-inline: 6px;
   }
 }
 @media (max-width: 600px) {

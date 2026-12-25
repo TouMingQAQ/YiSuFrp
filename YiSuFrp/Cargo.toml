@@ -1,6 +1,6 @@
 [package]
 name = "yisufrp"
-version = "0.0.2"
+version = "0.0.3"
 edition = "2024"
 
 [dependencies]
@@ -16,7 +16,7 @@ webbrowser = "1"
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
 tray-icon = { version = "0.21", default-features = false }
-windows-sys = { version = "0.61", features = ["Win32_UI_Controls_Dialogs","Win32_Foundation","Win32_UI_WindowsAndMessaging","Win32_System_JobObjects","Win32_Security","Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_UI_Controls_Dialogs","Win32_Foundation","Win32_UI_WindowsAndMessaging","Win32_System_JobObjects","Win32_Security","Win32_Security_Cryptography","Win32_System_Threading"] }
 
 [build-dependencies]
 winresource = { version = "0.1", default-features = false }

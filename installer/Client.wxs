@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="$(var.ProductId)" Name="YiSuFrp" Manufacturer="YiSuFrp" Language="2052" Codepage="936"
+           Version="$(var.Version)" UpgradeCode="{9C40C5FD-BDA1-4C6E-A731-CECC8775C819}">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser"
+             InstallPrivileges="limited" SummaryCodepage="936" />
+    <MajorUpgrade AllowSameVersionUpgrades="yes" Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="已安装更高版本的 YiSuFrp。" />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="YiSuFrp.ico" SourceFile="YiSuFrp\assets\yisu.ico" />
+    <Property Id="ARPPRODUCTICON" Value="YiSuFrp.ico" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+    <Property Id="INSTALLDIR" Secure="yes">
+      <RegistrySearch Id="SavedInstallDir" Root="HKCU" Key="Software\YiSuFrp\Setup"
+                      Name="Directory" Type="raw" Win64="yes" />
+    </Property>
+    <Property Id="DESKTOPLINK" Secure="yes" />
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="INSTALLDIR" Name="YiSuFrp">
+          <Component Id="Client" Guid="{C68BF120-278F-40F5-9185-F687AAA23243}">
+            <File Id="ClientExe" Source="dist\YiSuFrp\YiSuFrp.exe" />
+            <File Id="Frpc" Source="dist\YiSuFrp\frpc.exe" />
+            <File Id="FrpLicense" Source="dist\YiSuFrp\frp-LICENSE" />
+            <RegistryValue Root="HKCU" Key="Software\YiSuFrp\Setup" Name="Directory"
+                           Value="[INSTALLDIR]" Type="string" KeyPath="yes" />
+            <RegistryValue Root="HKCU" Key="Software\YiSuFrp\Setup" Name="ProductCode"
+                           Value="[ProductCode]" Type="string" />
+            <RemoveFolder Id="RemoveEmptyDirectory" On="uninstall" />
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Component Id="StartMenu" Guid="{2040ED88-2618-4828-B818-9AAAFA72DE86}">
+          <Shortcut Id="StartMenuLink" Name="YiSuFrp" Target="[INSTALLDIR]YiSuFrp.exe" WorkingDirectory="INSTALLDIR" />
+          <RegistryValue Root="HKCU" Key="Software\YiSuFrp\Setup" Name="StartMenu"
+                         Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+      <Directory Id="DesktopFolder">
+        <Component Id="Desktop" Transitive="yes" Guid="{C60747BB-E1FC-4672-A65C-E98B69CE9E59}">
+          <Condition>DESKTOPLINK = "1"</Condition>
+          <Shortcut Id="DesktopLink" Name="YiSuFrp" Target="[INSTALLDIR]YiSuFrp.exe" WorkingDirectory="INSTALLDIR" />
+          <RegistryValue Root="HKCU" Key="Software\YiSuFrp\Setup" Name="Desktop"
+                         Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Title="YiSuFrp" Level="1">
+      <ComponentRef Id="Client" />
+      <ComponentRef Id="StartMenu" />
+      <ComponentRef Id="Desktop" />
+    </Feature>
+  </Product>
+</Wix>
