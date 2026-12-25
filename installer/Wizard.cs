@@ -178,7 +178,7 @@ internal sealed class Wizard
 
     static bool Running(string directory)
     {
-        foreach (string name in new [] {"YiSuFrp", "frpc"}) {
+        foreach (string name in new [] {"YiSuFrp", "YiSuFrp-TUI", "frpc"}) {
             foreach (var p in Process.GetProcessesByName(name)) {
                 using (p) {
                     try {
@@ -235,7 +235,7 @@ internal sealed class Wizard
         try {
             string path = Destination();
             if (Running(path)) {
-                Error("客户端仍在运行，请从系统托盘退出 YiSuFrp 后重试。");
+                Error("客户端仍在运行，请退出桌面版和终端版后重试。");
                 return;
             }
             folder.Text = path;

@@ -1,5 +1,4 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
-mod account;
 #[cfg(windows)]
 mod instance;
 #[cfg(windows)]
@@ -7,8 +6,8 @@ mod login;
 #[cfg(any(windows, target_os = "linux"))]
 mod startup;
 mod theme;
-mod tunnel;
 use theme::*;
+use yisufrp::{account, tunnel};
 #[cfg(windows)]
 mod windows;
 use account::Session;

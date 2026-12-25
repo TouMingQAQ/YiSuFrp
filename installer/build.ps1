@@ -18,7 +18,7 @@ try {
     Expand-Archive -LiteralPath $zip -DestinationPath $wix -Force
     $version = (Get-Content -LiteralPath 'YiSuFrp\Cargo.toml' -Raw | Select-String -Pattern '(?m)^version\s*=\s*"(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
     if (!$version) { throw 'Missing client version' }
-    $bytes = (Get-Item -LiteralPath 'dist\YiSuFrp\YiSuFrp.exe','dist\YiSuFrp\frpc.exe','dist\YiSuFrp\frp-LICENSE' | Measure-Object -Property Length -Sum).Sum
+    $bytes = (Get-Item -LiteralPath 'dist\YiSuFrp\YiSuFrp.exe','dist\YiSuFrp\YiSuFrp-TUI.exe','dist\YiSuFrp\frpc.exe','dist\YiSuFrp\frp-LICENSE' | Measure-Object -Property Length -Sum).Sum
     $size = [Math]::Ceiling($bytes / 1MB)
     $productId = [Guid]::NewGuid().ToString("B").ToUpperInvariant()
     $metadata = @"

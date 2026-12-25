@@ -1,0 +1,15 @@
+[Unit]
+Description=YiSuFrp STCP terminal client
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/lib/YiSuFrp-TUI/yisufrp-tui run
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=15
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

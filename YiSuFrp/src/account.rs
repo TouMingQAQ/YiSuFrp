@@ -176,6 +176,9 @@ impl Route {
     pub fn dirty(&self) -> bool {
         self.draft != self.pref.port.to_string()
     }
+    pub fn retry(&mut self) {
+        self.start()
+    }
     fn start(&mut self) {
         self.error = None;
         if self.mapping.status != "ready" || !self.pref.enabled || self.tunnel.is_some() {
@@ -269,10 +272,25 @@ fn sample(c: &mut Channel) -> Result<Sample> {
     Ok(Sample(latency, dir))
 }
 
+/// An authenticated control channel. Listing mappings or checking credentials
+/// must never start a visitor or change the user's port preferences.
+pub struct Authenticated(Directory, Channel);
+
+impl Authenticated {
+    pub fn login(server: &str, token: &str) -> Result<Self> {
+        login(server, token).map(|(dir, channel)| Self(dir, channel))
+    }
+    pub fn mappings(&self) -> &[Mapping] {
+        &self.0.mappings
+    }
+    pub fn start(self) -> Session {
+        Session::start(self.0, Some(self.1))
+    }
+}
+
 impl Session {
     pub fn connect(server: &str, token: &str) -> Result<Self> {
-        let (dir, channel) = login(server, token)?;
-        Ok(Self::start(dir, Some(channel)))
+        Ok(Authenticated::login(server, token)?.start())
     }
     pub fn legacy(profile: Profile) -> Self {
         Self::start(

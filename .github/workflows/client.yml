@@ -29,18 +29,21 @@ jobs:
           cargo test --release --locked --manifest-path YiSuFrp/Cargo.toml
       - name: Build offline setup and portable ZIP
         shell: pwsh
-        run: ./build-windows.ps1 -ClientOnly
+        run: |
+          ./build-windows.ps1 -ClientOnly
+          ./dist/YiSuFrp/YiSuFrp-TUI.exe --version
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: client-windows-x64
           path: |
             dist/YiSuFrp-Setup-win-x64.exe
             dist/YiSuFrp-win-x64.zip
+            dist/YiSuFrp-TUI-win-x64.zip
           if-no-files-found: error
           compression-level: 0
 
   linux:
-    name: Linux ${{ matrix.arch }} desktop client
+    name: Linux ${{ matrix.arch }} desktop and terminal
     strategy:
       fail-fast: false
       matrix:
@@ -72,6 +75,13 @@ jobs:
       - name: Build and launch the packaged client
         run: |
           bash build-linux.sh
+          tar -xzf dist/YiSuFrp-TUI-linux-${{ matrix.arch }}.tar.gz -C "$RUNNER_TEMP"
+          tui="$RUNNER_TEMP/YiSuFrp-TUI/yisufrp-tui"
+          env -u DISPLAY -u WAYLAND_DISPLAY "$tui" --version
+          if ldd "$tui" | grep -E 'lib(X11|wayland|GL|EGL|gtk|xkbcommon)|not found'; then
+            echo "::error::Terminal binary requires a desktop library or missing dependency"
+            exit 1
+          fi
           tar -xzf dist/YiSuFrp-linux-${{ matrix.arch }}.tar.gz -C "$RUNNER_TEMP"
           cd "$RUNNER_TEMP/YiSuFrp"
           ./frpc --version
@@ -85,7 +95,9 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: client-linux-${{ matrix.arch }}
-          path: dist/YiSuFrp-linux-${{ matrix.arch }}.tar.gz
+          path: |
+            dist/YiSuFrp-linux-${{ matrix.arch }}.tar.gz
+            dist/YiSuFrp-TUI-linux-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
           compression-level: 0
 
@@ -109,6 +121,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           files=(YiSuFrp-Setup-win-x64.exe YiSuFrp-win-x64.zip YiSuFrp-linux-x64.tar.gz YiSuFrp-linux-arm64.tar.gz)
+          files+=(YiSuFrp-TUI-win-x64.zip YiSuFrp-TUI-linux-x64.tar.gz YiSuFrp-TUI-linux-arm64.tar.gz)
           sha256sum "${files[@]}" > SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "YiSuFrp $GITHUB_REF_NAME" --generate-notes "${files[@]}" SHA256SUMS.txt

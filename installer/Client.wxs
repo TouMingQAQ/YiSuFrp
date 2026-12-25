@@ -23,6 +23,7 @@
         <Directory Id="INSTALLDIR" Name="YiSuFrp">
           <Component Id="Client" Guid="{C68BF120-278F-40F5-9185-F687AAA23243}">
             <File Id="ClientExe" Source="dist\YiSuFrp\YiSuFrp.exe" />
+            <File Id="TerminalExe" Source="dist\YiSuFrp\YiSuFrp-TUI.exe" />
             <File Id="Frpc" Source="dist\YiSuFrp\frpc.exe" />
             <File Id="FrpLicense" Source="dist\YiSuFrp\frp-LICENSE" />
             <RegistryValue Root="HKCU" Key="Software\YiSuFrp\Setup" Name="Directory"
@@ -36,6 +37,7 @@
       <Directory Id="ProgramMenuFolder">
         <Component Id="StartMenu" Guid="{2040ED88-2618-4828-B818-9AAAFA72DE86}">
           <Shortcut Id="StartMenuLink" Name="YiSuFrp" Target="[INSTALLDIR]YiSuFrp.exe" WorkingDirectory="INSTALLDIR" />
+          <Shortcut Id="TerminalLink" Name="YiSuFrp TUI" Target="[INSTALLDIR]YiSuFrp-TUI.exe" WorkingDirectory="INSTALLDIR" />
           <RegistryValue Root="HKCU" Key="Software\YiSuFrp\Setup" Name="StartMenu"
                          Type="integer" Value="1" KeyPath="yes" />
         </Component>

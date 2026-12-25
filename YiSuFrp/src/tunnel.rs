@@ -167,7 +167,7 @@ impl Tunnel {
             .spawn()
             .map_err(|_| "无法启动 frpc，请检查程序同目录的 frpc 文件")?;
         #[cfg(windows)]
-        let job = match crate::windows::attach(&child) {
+        let job = match crate::job::attach(&child) {
             Ok(job) => job,
             Err(_) => {
                 let _ = child.kill();

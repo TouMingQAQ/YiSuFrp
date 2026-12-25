@@ -1,21 +1,62 @@
 # YiSuFrp
 
-YiSuFrp 让授权用户通过一个 TCP 入口访问多个内网服务。管理员在网页后台配置 HTTP 或 TCP 映射，并为每个账号分配访问权限。用户在 Windows 或 Linux 桌面客户端登录后，就能通过本地端口访问获准的服务。
+YiSuFrp 让授权用户通过一个 TCP 入口访问多个内网服务。管理员在网页后台配置 HTTP 或 TCP 映射，并为每个账号分配访问权限。用户在 Windows 或 Linux 的桌面版或终端版登录后，就能通过 `127.0.0.1:本地端口` 访问获准的服务，无需安装虚拟网卡。
 
-[客户端](./YiSuFrp/) 使用 Rust 和 egui，支持端口调整和连通性检测。Windows 版支持托盘运行、加密保存令牌和自动登录。[服务端](./YiSuFrpServer/) 使用 Go，内嵌网页管理后台，可在 Windows 或 Docker 中运行。两端使用 [FRP](https://github.com/fatedier/frp) v0.72.1 的 STCP 和双向 TLS。
+[客户端](./YiSuFrp/) 使用 Rust，提供 egui 桌面界面、交互式终端界面（TUI）和无人值守运行模式。Windows 桌面版支持托盘运行、加密保存令牌和自动登录。[服务端](./YiSuFrpServer/) 使用 Go，内嵌网页管理后台，可在 Windows 或 Docker 中运行。两端使用 [FRP](https://github.com/fatedier/frp) v0.72.1 的 STCP 和双向 TLS。
 
 ## 下载与发布
 
 从 [GitHub Releases](https://github.com/TouMingQAQ/YiSuFrp/releases) 下载客户端。Windows x64 推荐使用 `YiSuFrp-Setup-win-x64.exe`，也可选择便携包 `YiSuFrp-win-x64.zip`。Linux 用户可执行 `uname -m` 查看系统架构，按下表选择运行包。每个版本附带 `SHA256SUMS.txt`。
 
-| Linux 架构 | `uname -m` | 运行包 |
+| 平台 | 桌面版 | 独立终端版 |
 | --- | --- | --- |
-| x64 | `x86_64` | `YiSuFrp-linux-x64.tar.gz` |
-| ARM64 | `aarch64` | `YiSuFrp-linux-arm64.tar.gz` |
+| Windows x64 | 安装包和便携包均含终端版 | `YiSuFrp-TUI-win-x64.zip` |
+| Linux x64 (`x86_64`) | `YiSuFrp-linux-x64.tar.gz` | `YiSuFrp-TUI-linux-x64.tar.gz` |
+| Linux ARM64 (`aarch64`) | `YiSuFrp-linux-arm64.tar.gz` | `YiSuFrp-TUI-linux-arm64.tar.gz` |
 
 在 GitHub Actions 的 **Build clients** 中可手动构建并下载测试产物。推送与 `YiSuFrp/Cargo.toml` 版本一致的标签会在 Windows x64、Linux x64 和 Linux ARM64 上分别测试和打包。全部通过后自动发布到该标签的 Release。
 
-## 运行 Linux 客户端
+## 在 Windows 或 Linux 上使用终端版
+
+从 0.0.5 起，终端版可在 SSH、Windows Terminal 或本机控制台中运行，无需 X11、Wayland 或 OpenGL。请完整解压并保留同目录的 `frpc`。建议使用支持中文的 UTF-8 终端，至少 54 列、16 行。
+
+- Windows 可从开始菜单打开 **YiSuFrp TUI**，或在程序目录运行 `.\YiSuFrp-TUI.exe`。
+- Linux x64 执行 `tar -xzf YiSuFrp-TUI-linux-x64.tar.gz`，ARM64 换用 `arm64` 包。进入 `cd YiSuFrp-TUI`，执行 `./yisufrp-tui`。
+
+输入服务器域名或 IPv4 地址（默认端口 7000），按 Tab 切换到令牌框并粘贴账号令牌。Ctrl+S 切换保存并自动登录，Enter 连接。使用 ↑↓ 选择映射，空格启停，Enter 输入新端口并再次按 Enter 确认，A 自动选端口，R 重试，D 断开，Q 退出。Ctrl+C 可随时退出并停止转发。
+
+### 无人值守运行
+
+以下示例使用 Linux。Windows 将 `./yisufrp-tui` 换成 `.\YiSuFrp-TUI.exe`。将示例域名换成实际业务入口。登录时按提示输入令牌，输入不会回显。也可通过标准输入管道传递令牌，避免把令牌写入命令参数或 Shell 历史。
+
+```bash
+./yisufrp-tui login server.example.com:7000
+./yisufrp-tui list
+./yisufrp-tui run
+```
+
+`login` 在验证成功后保存凭据。`list` 只查询授权和建议端口，不启动转发。`run` 在前台持续运行，使用已保存的端口和启停状态，断线后自动重连。需要修改端口时，先停止 `run` 再打开 TUI。一个配置目录同时只能运行一个 TUI 或 `run` 实例。桌面版和终端版共用同一账号的端口偏好，请避免同时占用同一个端口。
+
+终端版单独保存登录记录。Windows 使用当前用户的 DPAPI 加密保存到 `%LOCALAPPDATA%\YiSuFrp\tui.dat`。Linux **明文保存**到 `$XDG_CONFIG_HOME/YiSuFrp/tui.json`（默认 `~/.config/YiSuFrp/tui.json`），文件权限为 `0600`。请保护该文件。断开后在登录页按 Ctrl+F，或退出后执行 `./yisufrp-tui logout` 可清除登录记录，保留端口偏好。
+
+### Linux 用户服务（可选）
+
+在已解压的 `YiSuFrp-TUI` 目录里执行以下命令。已保存登录信息的用户可跳过 `login`。启用服务前请先退出交互界面。
+
+```bash
+install -d "$HOME/.local/lib/YiSuFrp-TUI" "$HOME/.config/systemd/user"
+install -m755 yisufrp-tui frpc "$HOME/.local/lib/YiSuFrp-TUI/"
+install -m644 frp-LICENSE "$HOME/.local/lib/YiSuFrp-TUI/"
+install -m644 yisufrp-tui.service "$HOME/.config/systemd/user/"
+./yisufrp-tui login server.example.com:7000
+systemctl --user daemon-reload
+systemctl --user enable --now yisufrp-tui.service
+journalctl --user -u yisufrp-tui.service -f
+```
+
+使用 `systemctl --user disable --now yisufrp-tui.service` 停止并取消自启。需要在无人登录时也随系统启动，可按本机权限设置执行 `loginctl enable-linger "$USER"`，该设置影响此用户的所有用户服务。
+
+## 运行 Linux 桌面版
 
 使用 x64 或 ARM64 的 64 位 Linux 桌面环境，支持 X11 和 Wayland。Debian / Ubuntu 可用以下命令安装运行库与中文字体并启动。请保留同目录中与客户端架构一致的 `frpc`。
 
@@ -31,7 +72,7 @@ tar -xzf "YiSuFrp-linux-$arch.tar.gz"
 ./YiSuFrp/YiSuFrp
 ```
 
-要从源码打包，请安装 Rust 稳定版、构建工具、binutils、pkg-config 和 curl，在项目根目录执行 `bash build-linux.sh`。脚本根据 Rust 工具链架构选择 FRP，校验下载文件及两个程序的 ELF 架构后将运行包写入 `dist/`。
+要从源码打包，请安装 Rust 稳定版、构建工具、binutils、pkg-config 和 curl，在项目根目录执行 `bash build-linux.sh`。默认生成桌面和终端两个运行包。仅需终端版时执行 `bash build-linux.sh --tui-only`，不编译桌面依赖。脚本根据 Rust 工具链架构选择 FRP，校验下载文件和 ELF 架构后将运行包写入 `dist/`。
 
 也可以在 x64 Debian / Ubuntu 上交叉编译 ARM64 运行包。
 
@@ -67,11 +108,12 @@ CARGO_BUILD_TARGET=aarch64-unknown-linux-gnu \
 | --- | --- |
 | `dist/YiSuFrp-Setup-win-x64.exe` | 运行安装向导，为当前 Windows 用户安装客户端 |
 | `dist/YiSuFrp-win-x64.zip` | 便携版，完整解压后启动 `YiSuFrp.exe` |
+| `dist/YiSuFrp-TUI-win-x64.zip` | 独立终端版，完整解压后启动 `YiSuFrp-TUI.exe` |
 | `dist/YiSuFrpServer-win-x64.zip` | 在服务端主机上启动 `YiSuFrpServer.exe` |
 
 ## 安装 Windows 客户端
 
-运行安装向导后，可选择空文件夹或使用默认位置 `%LOCALAPPDATA%\Programs\YiSuFrp`。向导会添加开始菜单快捷方式，桌面快捷方式可取消。客户端需要当前桌面支持 OpenGL 2.0 或更高版本，无需安装虚拟网卡。
+运行安装向导后，可选择空文件夹或使用默认位置 `%LOCALAPPDATA%\Programs\YiSuFrp`。向导会添加开始菜单快捷方式，桌面快捷方式可取消。仅桌面版需要 OpenGL 2.0 或更高版本。
 
 重新安装或卸载前，请从系统托盘退出客户端。再次运行安装包可以重新安装或卸载，也可以在 Windows 的“已安装的应用”中卸载。卸载保留 `%LOCALAPPDATA%\YiSuFrp` 中的本地端口偏好和加密登录记录。若不希望保留登录信息，请先在客户端断开连接，点击「清除记录」。
 

@@ -1,11 +1,5 @@
-use std::{
-    io,
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    path::PathBuf,
-    process::Child,
-    ptr::null,
-};
-use windows_sys::Win32::{System::JobObjects::*, UI::Controls::Dialogs::*};
+use std::path::PathBuf;
+use windows_sys::Win32::UI::Controls::Dialogs::*;
 
 pub fn pick() -> Option<PathBuf> {
     let mut path = [0u16; 32768];
@@ -26,30 +20,6 @@ pub fn pick() -> Option<PathBuf> {
     }
     let end = path.iter().position(|v| *v == 0)?;
     Some(PathBuf::from(String::from_utf16(&path[..end]).ok()?))
-}
-
-pub fn attach(child: &Child) -> io::Result<OwnedHandle> {
-    // A private job ensures frpc also exits if Windows closes the GUI unexpectedly.
-    unsafe {
-        let raw = CreateJobObjectW(null(), null());
-        if raw.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        let job = OwnedHandle::from_raw_handle(raw);
-        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        if SetInformationJobObject(
-            raw,
-            JobObjectExtendedLimitInformation,
-            (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
-            std::mem::size_of_val(&limits) as u32,
-        ) == 0
-            || AssignProcessToJobObject(raw, child.as_raw_handle()) == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(job)
-    }
 }
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};

@@ -23,10 +23,12 @@ try {
     cargo build --release --locked --target-dir target
     if ($LASTEXITCODE) { throw 'Client build failed' }
     Copy-Item -LiteralPath 'target\release\yisufrp.exe' -Destination "$client\YiSuFrp.exe"
+    Copy-Item -LiteralPath 'target\release\yisufrp-tui.exe' -Destination "$client\YiSuFrp-TUI.exe"
 } finally { Pop-Location }
 
 # Explicit files only: never include runtime state, admin passwords or device profiles.
-Compress-Archive -LiteralPath "$client\YiSuFrp.exe","$client\frpc.exe","$client\frp-LICENSE" -DestinationPath 'dist\YiSuFrp-win-x64.zip' -Force
+Compress-Archive -LiteralPath "$client\YiSuFrp.exe","$client\YiSuFrp-TUI.exe","$client\frpc.exe","$client\frp-LICENSE" -DestinationPath 'dist\YiSuFrp-win-x64.zip' -Force
+Compress-Archive -LiteralPath "$client\YiSuFrp-TUI.exe","$client\frpc.exe","$client\frp-LICENSE" -DestinationPath 'dist\YiSuFrp-TUI-win-x64.zip' -Force
 & "$PSScriptRoot\installer\build.ps1"
 if ($ClientOnly) { return }
 

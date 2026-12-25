@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
+case "${1:-}" in
+  "") features=() ;;
+  --tui-only) features=(--no-default-features --features terminal --bin yisufrp-tui) ;;
+  *) echo "Usage: bash build-linux.sh [--tui-only]" >&2; exit 1 ;;
+esac
 # Select frpc by the Rust target, including when cross-compiling on x64.
 target=${CARGO_BUILD_TARGET:-$(rustc -vV | sed -n 's/^host: //p')}
 case "$target" in
@@ -36,14 +41,24 @@ fi
 echo "$sha  .build/$archive.tar.gz" | sha256sum -c -
 tar -xzf ".build/$archive.tar.gz" -C "$work" "$archive/frpc" "$archive/LICENSE"
 
-cargo build --manifest-path YiSuFrp/Cargo.toml --target-dir YiSuFrp/target --release --locked
-install -Dm755 "YiSuFrp/target/${CARGO_BUILD_TARGET:+$target/}release/yisufrp" "$work/YiSuFrp/YiSuFrp"
-install -m755 "$work/$archive/frpc" "$work/YiSuFrp/frpc"
-install -m644 "$work/$archive/LICENSE" "$work/YiSuFrp/frp-LICENSE"
-for binary in YiSuFrp frpc; do
-  if ! LC_ALL=C readelf -h "$work/YiSuFrp/$binary" | grep -Eq "Machine:.*$machine$"; then
-    echo "Expected $machine executable: $binary" >&2
+cargo build --manifest-path YiSuFrp/Cargo.toml --target-dir YiSuFrp/target --release --locked "${features[@]}"
+bin="YiSuFrp/target/${CARGO_BUILD_TARGET:+$target/}release"
+install -Dm755 "$bin/yisufrp-tui" "$work/YiSuFrp-TUI/yisufrp-tui"
+install -m644 packaging/yisufrp-tui.service "$work/YiSuFrp-TUI/yisufrp-tui.service"
+install -m755 "$work/$archive/frpc" "$work/YiSuFrp-TUI/frpc"
+install -m644 "$work/$archive/LICENSE" "$work/YiSuFrp-TUI/frp-LICENSE"
+check_arch() {
+  if ! LC_ALL=C readelf -h "$1" | grep -Eq "Machine:.*$machine$"; then
+    echo "Expected $machine executable: $1" >&2
     exit 1
   fi
-done
+}
+check_arch "$work/YiSuFrp-TUI/yisufrp-tui"
+check_arch "$work/YiSuFrp-TUI/frpc"
+tar -czf "dist/YiSuFrp-TUI-linux-$arch.tar.gz" -C "$work" YiSuFrp-TUI
+if [[ ${1:-} == --tui-only ]]; then exit 0; fi
+check_arch "$bin/yisufrp"
+install -Dm755 "$bin/yisufrp" "$work/YiSuFrp/YiSuFrp"
+install -m755 "$work/$archive/frpc" "$work/YiSuFrp/frpc"
+install -m644 "$work/$archive/LICENSE" "$work/YiSuFrp/frp-LICENSE"
 tar -czf "dist/YiSuFrp-linux-$arch.tar.gz" -C "$work" YiSuFrp
