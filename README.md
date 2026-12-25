@@ -6,22 +6,42 @@ YiSuFrp 让授权用户通过一个 TCP 入口访问多个内网服务。管理�
 
 ## 下载与发布
 
-从 [GitHub Releases](https://github.com/TouMingQAQ/YiSuFrp/releases) 下载客户端。Windows x64 推荐使用 `YiSuFrp-Setup-win-x64.exe`，也可选择便携包 `YiSuFrp-win-x64.zip`。Linux x64 使用 `YiSuFrp-linux-x64.tar.gz`。每个版本附带 `SHA256SUMS.txt`。
+从 [GitHub Releases](https://github.com/TouMingQAQ/YiSuFrp/releases) 下载客户端。Windows x64 推荐使用 `YiSuFrp-Setup-win-x64.exe`，也可选择便携包 `YiSuFrp-win-x64.zip`。Linux 用户可执行 `uname -m` 查看系统架构，按下表选择运行包。每个版本附带 `SHA256SUMS.txt`。
 
-在 GitHub Actions 的 **Build clients** 中可手动构建并下载测试产物。推送与 `YiSuFrp/Cargo.toml` 版本一致的标签（例如 `v0.0.4`）会在 Windows 和 Linux 上分别测试和打包，两端通过后自动发布到该标签的 Release。
+| Linux 架构 | `uname -m` | 运行包 |
+| --- | --- | --- |
+| x64 | `x86_64` | `YiSuFrp-linux-x64.tar.gz` |
+| ARM64 | `aarch64` | `YiSuFrp-linux-arm64.tar.gz` |
+
+在 GitHub Actions 的 **Build clients** 中可手动构建并下载测试产物。推送与 `YiSuFrp/Cargo.toml` 版本一致的标签会在 Windows x64、Linux x64 和 Linux ARM64 上分别测试和打包。全部通过后自动发布到该标签的 Release。
 
 ## 运行 Linux 客户端
 
-使用 x86_64 Linux 桌面环境，支持 X11 和 Wayland。Debian / Ubuntu 可用以下命令安装运行库与中文字体并启动。请保留同目录的 `frpc`。
+使用 x64 或 ARM64 的 64 位 Linux 桌面环境，支持 X11 和 Wayland。Debian / Ubuntu 可用以下命令安装运行库与中文字体并启动。请保留同目录中与客户端架构一致的 `frpc`。
 
 ```bash
 sudo apt-get install libx11-6 libxcursor1 libxi6 libxrandr2 libxkbcommon-x11-0 libwayland-client0 libgl1 libegl1 libgl1-mesa-dri fonts-noto-cjk
 sha256sum --check --ignore-missing SHA256SUMS.txt
-tar -xzf YiSuFrp-linux-x64.tar.gz
+case "$(uname -m)" in
+  x86_64) arch=x64 ;;
+  aarch64) arch=arm64 ;;
+  *) echo "不支持的系统架构" >&2; exit 1 ;;
+esac
+tar -xzf "YiSuFrp-linux-$arch.tar.gz"
 ./YiSuFrp/YiSuFrp
 ```
 
-要从源码打包，请安装 Rust 稳定版、构建工具、pkg-config 和 curl，在项目根目录执行 `bash build-linux.sh`。脚本校验 FRP 后将运行包写入 `dist/`。
+要从源码打包，请安装 Rust 稳定版、构建工具、binutils、pkg-config 和 curl，在项目根目录执行 `bash build-linux.sh`。脚本根据 Rust 工具链架构选择 FRP，校验下载文件及两个程序的 ELF 架构后将运行包写入 `dist/`。
+
+也可以在 x64 Debian / Ubuntu 上交叉编译 ARM64 运行包。
+
+```bash
+sudo apt-get install gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+rustup target add aarch64-unknown-linux-gnu
+CARGO_BUILD_TARGET=aarch64-unknown-linux-gnu \
+  CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+  bash build-linux.sh
+```
 
 ## 开机自启动
 

@@ -40,8 +40,16 @@ jobs:
           compression-level: 0
 
   linux:
-    name: Linux x64 desktop client
-    runs-on: ubuntu-22.04
+    name: Linux ${{ matrix.arch }} desktop client
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-22.04
+          - arch: arm64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -64,7 +72,7 @@ jobs:
       - name: Build and launch the packaged client
         run: |
           bash build-linux.sh
-          tar -xzf dist/YiSuFrp-linux-x64.tar.gz -C "$RUNNER_TEMP"
+          tar -xzf dist/YiSuFrp-linux-${{ matrix.arch }}.tar.gz -C "$RUNNER_TEMP"
           cd "$RUNNER_TEMP/YiSuFrp"
           ./frpc --version
           LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a bash -ec '
@@ -76,8 +84,8 @@ jobs:
           '
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: client-linux-x64
-          path: dist/YiSuFrp-linux-x64.tar.gz
+          name: client-linux-${{ matrix.arch }}
+          path: dist/YiSuFrp-linux-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
           compression-level: 0
 
@@ -100,7 +108,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          files=(YiSuFrp-Setup-win-x64.exe YiSuFrp-win-x64.zip YiSuFrp-linux-x64.tar.gz)
+          files=(YiSuFrp-Setup-win-x64.exe YiSuFrp-win-x64.zip YiSuFrp-linux-x64.tar.gz YiSuFrp-linux-arm64.tar.gz)
           sha256sum "${files[@]}" > SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "YiSuFrp $GITHUB_REF_NAME" --generate-notes "${files[@]}" SHA256SUMS.txt
