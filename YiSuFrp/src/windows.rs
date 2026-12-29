@@ -53,7 +53,7 @@ impl Tray {
         let menu = Menu::new();
         for (id, text) in [
             ("show", "显示窗口"),
-            ("disconnect", "断开连接"),
+            ("disconnect", "退出登录"),
             ("quit", "退出 YiSuFrp"),
         ] {
             menu.append(&MenuItem::with_id(id, text, true, None)).ok()?;

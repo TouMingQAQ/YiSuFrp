@@ -33,6 +33,37 @@ mod tests {
     use ratatui::{Terminal, backend::TestBackend};
 
     #[test]
+    fn disconnection_replaces_login_until_explicit_logout() {
+        let mut client = Client::new(Credentials {
+            server: "localhost:7000".into(),
+            token: "secret".into(),
+        });
+        let mut view = View::default();
+        let mut t = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        client.failed("服务已暂停");
+        for attempt in 1..=2 {
+            assert_eq!(client.retry.attempt, attempt);
+            t.draw(|f| view.draw(f, &client)).unwrap();
+            let text: String = t
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .map(|c| c.symbol())
+                .collect();
+            // Ratatui pads the second cell of each wide CJK glyph.
+            let text = text.replace(' ', "");
+            assert!(text.contains("已断链") && text.contains("退出登录"));
+            assert!(!text.contains("账号令牌") && !text.contains("secret"));
+            client.retry.due = None;
+            assert!(client.summary().contains("已断链"));
+            client.failed("连接超时");
+        }
+        client.logout();
+        assert!(!client.retry.active() && client.pending.is_none());
+    }
+
+    #[test]
     fn login_masks_token_and_handles_small_terminals() {
         let mut view = View::default();
         let mut c = Client::new(Credentials::default());
@@ -86,7 +117,7 @@ pub fn run(store: &Store) -> Result<()> {
         Ok(Some(login)) => {
             client.login = login;
             view.remember = true;
-            client.connect(false);
+            client.connect();
         }
         Ok(None) => {}
         Err(e) => client.message = e.to_string(),
@@ -172,7 +203,20 @@ impl View {
     }
 
     fn input(&mut self, c: &mut Client, store: &Store, key: Key, ctrl: bool) -> bool {
-        if c.pending.is_some() || c.retry.due.is_some() {
+        if c.retry.active() {
+            match key {
+                Key::Char('d' | 'D') => {
+                    c.logout();
+                    if !self.remember {
+                        c.login.token.clear();
+                    }
+                }
+                Key::Char('q' | 'Q') => return true,
+                _ => {}
+            }
+            return false;
+        }
+        if c.pending.is_some() {
             if key == Key::Esc {
                 c.pending = None;
                 c.retry = Default::default();
@@ -221,7 +265,7 @@ impl View {
                 Key::Enter => {
                     if c.login.valid_input() {
                         c.save = self.remember;
-                        c.connect(false);
+                        c.connect();
                     } else {
                         c.message = "请检查服务器地址和令牌格式".into();
                     }
@@ -290,11 +334,10 @@ impl View {
                 }
             }
             Key::Char('d' | 'D') => {
-                c.session = None;
+                c.logout();
                 if !self.remember {
                     c.login.token.clear();
                 }
-                c.message = "已断开。Ctrl+F 可清除已保存的登录记录。".into();
             }
             Key::Left | Key::Right if s.lan().is_some() => {
                 let count = s.lan().unwrap().networks().len();
@@ -333,6 +376,32 @@ impl View {
             f.render_widget(
                 Paragraph::new("请放大终端至 54 × 16 以上 · Ctrl+C 退出").wrap(Wrap { trim: true }),
                 area,
+            );
+            return;
+        }
+        if c.retry.active() {
+            let frame = Block::bordered()
+                .border_type(BorderType::Rounded)
+                .border_style(MUTED)
+                .title(" YiSuFrp · 已断链 ".fg(GOLD));
+            let mut lines = vec![Line::from(clean(&c.login.server)).fg(INK)];
+            if !c.retry.account.is_empty() {
+                lines.push(Line::from(format!("账号  {}", clean(&c.retry.account))).fg(MUTED));
+            }
+            lines.extend([
+                Line::default(),
+                Line::from(c.retry.status()).fg(ICE),
+                Line::from(clean(&c.message)).fg(GOLD),
+                Line::default(),
+                Line::from("每 5 秒自动重连，恢复后自动启动已启用的映射。"),
+                Line::from("D 退出登录   Q 退出程序").fg(LILAC),
+            ]);
+            f.render_widget(
+                Paragraph::new(lines).block(frame).wrap(Wrap { trim: true }),
+                area.inner(ratatui::layout::Margin {
+                    horizontal: 2,
+                    vertical: 1,
+                }),
             );
             return;
         }
@@ -473,7 +542,7 @@ impl View {
         );
         f.render_widget(
             Paragraph::new(
-                "↑↓ 选择   空格 启停   Enter 改端口   A 自动选端口\nL 局域网共享   R 重试   D 断开   Q 退出",
+                "↑↓ 选择   空格 启停   Enter 改端口   A 自动选端口\nL 局域网共享   R 重试   D 退出登录   Q 退出",
             )
             .fg(MUTED),
             keys,

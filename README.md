@@ -29,10 +29,13 @@
 | 平台 | 桌面版 | 终端版 |
 | :--- | :--- | :--- |
 | **Windows x64** | [安装][win-setup] · [便携][win-zip] | [ZIP][win-tui] |
+| **macOS Apple 芯片** | [ZIP][mac-arm] | [ZIP][mac-tui-arm] |
+| **macOS Intel** | [ZIP][mac-x64] | [ZIP][mac-tui-x64] |
 | **Linux x64** | [tar.gz][linux-x64] | [tar.gz][tui-x64] |
 | **Linux ARM64** | [tar.gz][linux-arm] | [tar.gz][tui-arm] |
 
 - **Windows** 安装包和便携包均含终端版。仅需命令行时，下载独立终端版（TUI）即可。
+- **macOS** 解压后将应用拖到「应用程序」。请先阅读[首次运行说明](./docs/client.md#macos)。
 - **Linux** 运行 `uname -m`，结果为 `x86_64` 选 x64，`aarch64` 选 ARM64。通过 SSH 使用时选终端版。
 
 [查看全部版本](https://github.com/TouMingQAQ/YiSuFrp/releases) · [下载 SHA-256 校验文件][checksums] · [校验方法](./docs/client.md#校验下载文件)
@@ -94,7 +97,7 @@ Windows 在解压目录运行 `.\YiSuFrp-TUI.exe`。Linux 进入解压后的 `Yi
 ./yisufrp-tui run
 ```
 
-`login` 验证并保存登录信息，`list` 只查询授权，`run` 在前台持续转发并自动重连。Windows 使用 DPAPI 加密保存令牌，Linux 以明文写入权限为 `0600` 的用户配置文件。退出后可用 `logout` 清除登录记录。
+`login` 验证并保存登录信息，`list` 只查询授权，`run` 在前台持续转发并自动重连。Windows 使用 DPAPI 加密保存令牌，Linux 和 macOS 以明文写入权限为 `0600` 的用户配置文件。退出后可用 `logout` 清除登录记录。
 
 需要在 Linux 上长期运行时，参见 [systemd 用户服务](./docs/client.md#systemd-用户服务)。
 
@@ -126,4 +129,8 @@ Windows 在解压目录运行 `.\YiSuFrp-TUI.exe`。Linux 进入解压后的 `Yi
 [linux-arm]: https://github.com/TouMingQAQ/YiSuFrp/releases/latest/download/YiSuFrp-linux-arm64.tar.gz
 [tui-x64]: https://github.com/TouMingQAQ/YiSuFrp/releases/latest/download/YiSuFrp-TUI-linux-x64.tar.gz
 [tui-arm]: https://github.com/TouMingQAQ/YiSuFrp/releases/latest/download/YiSuFrp-TUI-linux-arm64.tar.gz
+[mac-arm]: https://github.com/TouMingQAQ/YiSuFrp/releases/latest/download/YiSuFrp-macos-arm64.zip
+[mac-tui-arm]: https://github.com/TouMingQAQ/YiSuFrp/releases/latest/download/YiSuFrp-TUI-macos-arm64.zip
+[mac-x64]: https://github.com/TouMingQAQ/YiSuFrp/releases/latest/download/YiSuFrp-macos-x64.zip
+[mac-tui-x64]: https://github.com/TouMingQAQ/YiSuFrp/releases/latest/download/YiSuFrp-TUI-macos-x64.zip
 [checksums]: https://github.com/TouMingQAQ/YiSuFrp/releases/latest/download/SHA256SUMS.txt

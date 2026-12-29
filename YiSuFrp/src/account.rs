@@ -30,24 +30,36 @@ const NO_HELLO: &str = "请检查服务端版本和入口端口";
 const INVALID: &str = "账号令牌格式不正确";
 const TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Only retry transport failures. A rejected token or mismatched certificate
-/// requires user intervention.
-pub fn retryable(reason: &str) -> bool {
-    matches!(reason, NETWORK | NO_RESPONSE | NO_HELLO)
-}
+const RETRY_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub struct Reconnect {
     pub due: Option<Instant>,
     pub attempt: u32,
+    pub account: String,
 }
 
 impl Reconnect {
-    pub fn schedule(&mut self) -> u64 {
-        let seconds = (2_u64 << self.attempt.min(4)).min(30);
+    pub fn schedule(&mut self) {
         self.attempt = self.attempt.saturating_add(1);
-        self.due = Some(Instant::now() + Duration::from_secs(seconds));
-        seconds
+        self.due = Some(Instant::now() + RETRY_INTERVAL);
+    }
+
+    pub fn active(&self) -> bool {
+        self.attempt > 0
+    }
+
+    pub fn status(&self) -> String {
+        match self.due {
+            Some(at) => {
+                let seconds = at
+                    .saturating_duration_since(Instant::now())
+                    .as_secs_f32()
+                    .ceil();
+                format!("{seconds} 秒后进行第 {} 次重连", self.attempt)
+            }
+            None => format!("正在进行第 {} 次重连…", self.attempt),
+        }
     }
 
     pub fn ready(&self) -> bool {
@@ -61,6 +73,9 @@ struct Hello {
     ca: String,
 }
 
+pub fn valid_token(token: &str) -> bool {
+    decode(token).is_ok()
+}
 fn decode(token: &str) -> Result<Vec<u8>> {
     URL_SAFE_NO_PAD
         .decode(token.trim().strip_prefix("ys2_").ok_or(INVALID)?)
@@ -424,7 +439,7 @@ impl Session {
             subscription_error: false,
             lan: None,
             check_network: Instant::now(),
-            retry_routes: Instant::now() + Duration::from_secs(15),
+            retry_routes: Instant::now() + RETRY_INTERVAL,
             lan_error: None,
             path,
             prefs,
@@ -636,7 +651,7 @@ impl Session {
         if Instant::now() < self.retry_routes {
             return 0;
         }
-        self.retry_routes = Instant::now() + Duration::from_secs(15);
+        self.retry_routes = Instant::now() + RETRY_INTERVAL;
         let mut count = 0;
         for route in &mut self.routes {
             if route.enabled() && route.error.is_some() {
@@ -682,16 +697,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn retry_delay_is_bounded_and_resettable() {
+    fn retry_interval_stays_at_five_seconds_until_logout() {
         let mut retry = Reconnect::default();
-        for expected in [2, 4, 8, 16, 30, 30, 30] {
-            assert_eq!(retry.schedule(), expected);
+        for attempt in 1..=100 {
+            let start = Instant::now();
+            retry.schedule();
+            let due = retry.due.unwrap();
+            assert!(due >= start + Duration::from_secs(5));
+            assert!(due <= Instant::now() + Duration::from_secs(5));
+            assert_eq!(retry.attempt, attempt);
+            assert!(retry.active());
             assert!(!retry.ready());
             retry.due = Some(Instant::now());
             assert!(retry.ready());
         }
         retry = Reconnect::default();
         assert!(!retry.ready());
-        assert_eq!(retry.schedule(), 2);
+        assert!(!retry.active());
     }
 }

@@ -114,7 +114,7 @@ fn run() -> Result<()> {
         "run" => {
             let mut client = Client::new(saved(&store)?);
             client.run_lan = run_lan;
-            client.connect(true);
+            client.connect();
             let mut previous = String::new();
             while !STOP.load(Ordering::Relaxed) {
                 client.tick(&store);
@@ -213,7 +213,6 @@ struct Client {
     session: Option<Session>,
     pending: Option<Receiver<std::result::Result<Authenticated, &'static str>>>,
     retry: Reconnect,
-    reconnect: bool,
     save: bool,
     message: String,
 }
@@ -226,16 +225,16 @@ impl Client {
             session: None,
             pending: None,
             retry: Reconnect::default(),
-            reconnect: false,
             save: false,
             message: String::new(),
         }
     }
 
-    fn connect(&mut self, reconnect: bool) {
+    fn connect(&mut self) {
         self.retry.due = None;
-        self.reconnect = reconnect;
-        self.message = "正在验证服务器和令牌…".into();
+        if !self.retry.active() {
+            self.message = "正在验证服务器和令牌…".into();
+        }
         let (tx, rx) = mpsc::channel();
         let server = self.login.server.clone();
         let token = self.login.token.clone();
@@ -246,17 +245,24 @@ impl Client {
     }
 
     fn failed(&mut self, reason: &str) {
-        self.session = None;
-        self.message = reason.to_owned();
-        if self.reconnect {
-            let seconds = self.retry.schedule();
-            self.message.push_str(&format!("，{seconds} 秒后重连"));
+        if let Some(session) = self.session.take() {
+            self.retry.account = session.name;
         }
+        self.message = reason.to_owned();
+        self.retry.schedule();
+    }
+
+    fn logout(&mut self) {
+        self.session = None;
+        self.pending = None;
+        self.retry = Reconnect::default();
+        self.save = false;
+        self.message = "已退出登录。Ctrl+F 可清除已保存的登录记录。".into();
     }
 
     fn tick(&mut self, store: &Store) {
         if self.retry.ready() {
-            self.connect(true);
+            self.connect();
         }
         if let Some(rx) = &self.pending {
             let result = match rx.try_recv() {
@@ -274,7 +280,6 @@ impl Client {
                     self.session = Some(session);
                     self.retry = Reconnect::default();
                     self.message.clear();
-                    self.reconnect = true;
                     if self.save && store.save(&self.login).is_err() {
                         self.message = "无法保存登录信息，请检查配置目录权限".into();
                     }
@@ -293,6 +298,16 @@ impl Client {
     }
 
     fn summary(&self) -> String {
+        if self.retry.active() {
+            return if self.retry.due.is_some() {
+                format!(
+                    "已断链 · {}，5 秒后进行第 {} 次重连",
+                    self.message, self.retry.attempt
+                )
+            } else {
+                format!("已断链 · {}", self.retry.status())
+            };
+        }
         let Some(s) = &self.session else {
             return self.message.clone();
         };

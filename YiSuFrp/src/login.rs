@@ -114,7 +114,7 @@ mod tests {
     }
 
     #[test]
-    fn startup_respects_auto_login_and_never_retries_failed_credentials() {
+    fn startup_retries_until_manual_logout_and_respects_auto_login() {
         let dir = tempfile::tempdir().unwrap();
         let ctx = eframe::egui::Context::default();
         let new_app = || {
@@ -135,13 +135,16 @@ mod tests {
         assert!(restarted.automatic && restarted.pending.is_some());
         for _ in 0..100 {
             restarted.poll(&ctx);
-            if !restarted.busy() {
+            if restarted.retry.active() {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         restarted.poll(&ctx);
-        assert!(restarted.error && !restarted.busy() && !restarted.automatic);
+        assert!(restarted.error && restarted.busy() && restarted.retry.active());
+        assert_eq!(restarted.token, app.token);
+        restarted.disconnect();
+        assert!(!restarted.busy() && !restarted.automatic);
         restarted.saved.store.set_auto_login(false).unwrap();
         let mut manual = new_app();
         manual.restore_login();

@@ -1,6 +1,6 @@
 # 从源码构建
 
-[← 返回 YiSuFrp 首页](../README.md) · [Windows](#windows) · [Linux](#linux) · [自动发布](#自动发布)
+[← 返回 YiSuFrp 首页](../README.md) · [Windows](#windows) · [macOS](#macos) · [Linux](#linux) · [自动发布](#自动发布)
 
 以下命令均从仓库根目录执行。只想使用客户端时，直接[下载预编译版本](../README.md#下载客户端)即可。
 
@@ -21,6 +21,10 @@
 | `dist/YiSuFrp-TUI-win-x64.zip` | 独立终端版，完整解压后启动 `YiSuFrp-TUI.exe` |
 | `dist/YiSuFrpServer-win-x64.zip` | 在服务端主机上启动 `YiSuFrpServer.exe` |
 
+## macOS
+
+在 Apple 芯片或 Intel Mac 上安装 Xcode 命令行工具、Rust 稳定版和 `jq`，执行 `bash build-macos.sh`。脚本按当前架构下载并校验 FRP，生成包含 `frpc` 的桌面应用和独立终端版。ZIP 文件输出到 `dist/`，使用 ad hoc 签名，未做 Apple 公证。
+
 ## Linux
 
 要从源码打包，请安装 Rust 稳定版、构建工具、binutils、pkg-config 和 curl，在项目根目录执行 `bash build-linux.sh`。默认生成桌面和终端两个运行包。仅需终端版时执行 `bash build-linux.sh --tui-only`，不编译桌面依赖。脚本根据 Rust 工具链架构选择 FRP，校验下载文件和 ELF 架构后将运行包写入 `dist/`。
@@ -37,6 +41,6 @@ CARGO_BUILD_TARGET=aarch64-unknown-linux-gnu \
 
 ## 自动发布
 
-在 GitHub Actions 的 [Build clients](https://github.com/TouMingQAQ/YiSuFrp/actions/workflows/client.yml) 中可手动构建并下载测试产物。推送与[客户端版本](../YiSuFrp/Cargo.toml)一致的标签（例如 `v0.0.5`）会触发 Windows x64、Linux x64 和 Linux ARM64 的测试与打包。全部通过后，工作流会为该标签创建 GitHub Release。
+在 GitHub Actions 的 [Build clients](https://github.com/TouMingQAQ/YiSuFrp/actions/workflows/client.yml) 中可手动构建并下载测试产物。推送与[客户端版本](../YiSuFrp/Cargo.toml)一致的标签（例如 `v0.0.5`）会触发 Windows x64、Linux x64 / ARM64 和 macOS x64 / ARM64 的测试与打包。全部通过后，工作流会为该标签创建 GitHub Release。
 
 发布工作流会自动生成 `SHA256SUMS.txt`。Windows 服务端需要单独构建。
