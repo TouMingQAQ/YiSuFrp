@@ -25,8 +25,35 @@ use std::{
 type Channel = StreamOwned<ClientConnection, TcpStream>;
 type Result<T> = std::result::Result<T, &'static str>;
 const NETWORK: &str = "无法连接服务器，请检查地址和端口";
+const NO_RESPONSE: &str = "服务端未响应，请检查地址和版本";
+const NO_HELLO: &str = "请检查服务端版本和入口端口";
 const INVALID: &str = "账号令牌格式不正确";
 const TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Only retry transport failures. A rejected token or mismatched certificate
+/// requires user intervention.
+pub fn retryable(reason: &str) -> bool {
+    matches!(reason, NETWORK | NO_RESPONSE | NO_HELLO)
+}
+
+#[derive(Default)]
+pub struct Reconnect {
+    pub due: Option<Instant>,
+    pub attempt: u32,
+}
+
+impl Reconnect {
+    pub fn schedule(&mut self) -> u64 {
+        let seconds = (2_u64 << self.attempt.min(4)).min(30);
+        self.attempt = self.attempt.saturating_add(1);
+        self.due = Some(Instant::now() + Duration::from_secs(seconds));
+        seconds
+    }
+
+    pub fn ready(&self) -> bool {
+        self.due.is_some_and(|at| Instant::now() >= at)
+    }
+}
 
 #[derive(Deserialize)]
 struct Hello {
@@ -47,7 +74,7 @@ fn read_line(r: impl Read) -> Result<Vec<u8>> {
         .read_until(b'\n', &mut out)
         .map_err(|_| NETWORK)?;
     if out.last() != Some(&b'\n') {
-        return Err("服务端未响应，请检查地址和版本");
+        return Err(NO_RESPONSE);
     }
     Ok(out)
 }
@@ -73,9 +100,8 @@ fn login(address: &str, token: &str) -> Result<(Directory, Channel)> {
         .set_write_timeout(Some(TIMEOUT))
         .map_err(|_| NETWORK)?;
     socket.write_all(b"YISU3\n").map_err(|_| NETWORK)?;
-    let h: Hello =
-        serde_json::from_slice(&read_line(&mut socket).map_err(|_| "请检查服务端版本和入口端口")?)
-            .map_err(|_| NETWORK)?;
+    let h: Hello = serde_json::from_slice(&read_line(&mut socket).map_err(|_| NO_HELLO)?)
+        .map_err(|_| NETWORK)?;
     let ca = STANDARD.decode(h.ca).map_err(|_| NETWORK)?;
     // The first half is a public CA fingerprint. Never send the secret until
     // both the pin and rustls's normal certificate validation have succeeded.
@@ -84,21 +110,24 @@ fn login(address: &str, token: &str) -> Result<(Directory, Channel)> {
     }
     let mut roots = RootCertStore::empty();
     roots.add(ca.into()).map_err(|_| "证书无效")?;
-    let config =
+    let mut config =
         ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
             .with_protocol_versions(&[&rustls::version::TLS13])
             .map_err(|_| NETWORK)?
             .with_root_certificates(roots)
             .with_no_client_auth();
+    // Older servers ignore ALPN and keep sending the original HTTP/TCP directory.
+    config.alpn_protocols = vec![b"yisu-mappings/2".to_vec()];
     let conn = ClientConnection::new(
         Arc::new(config),
         ServerName::try_from(h.name).map_err(|_| "证书名称无效")?,
     )
     .map_err(|_| NETWORK)?;
     let mut channel = StreamOwned::new(conn, socket);
-    channel
-        .write_all(&key[32..])
-        .map_err(|_| "服务器证书验证或 TLS 连接失败")?;
+    channel.write_all(&key[32..]).map_err(|e| match e.kind() {
+        std::io::ErrorKind::InvalidData => "服务器证书验证或 TLS 连接失败",
+        _ => NETWORK,
+    })?;
     channel.flush().map_err(|_| NETWORK)?;
     let data = read_line(&mut channel)?;
     if data == b"null\n" {
@@ -140,7 +169,7 @@ impl Directory {
                 || !seen.insert(m.id.clone())
                 || m.local_port < 1024
                 || m.target_port == 0
-                || !matches!(m.kind.as_str(), "HTTP" | "TCP")
+                || !matches!(m.kind.as_str(), "HTTP" | "TCP" | "UDP" | "V2RAY")
             {
                 return Err("映射参数无效");
             }
@@ -193,12 +222,12 @@ impl Route {
         if self.mapping.status != "ready" || !self.pref.enabled || self.tunnel.is_some() {
             return;
         }
-        match Tunnel::start(&self.mapping.profile, self.pref.port) {
+        match Tunnel::start(&self.mapping.profile, self.pref.port, &self.mapping.kind) {
             Ok(t) => self.tunnel = Some(t),
             Err(e) => self.error = Some(e),
         }
     }
-    pub fn status(&self) -> &str {
+    pub fn status(&self) -> &'static str {
         if let Some(e) = self.error {
             return e;
         }
@@ -219,8 +248,8 @@ impl Route {
 }
 
 struct Sample(Duration, Option<Directory>);
-struct Probe(String, Sender<Result<String>>);
-fn probe(c: &mut Channel, id: &str) -> Result<String> {
+struct Probe(String, bool, Sender<Result<String>>);
+fn probe(c: &mut Channel, id: &str, socks: bool) -> Result<String> {
     let mut request = vec![3, id.len() as u8];
     request.extend_from_slice(id.as_bytes());
     let mut ok = [0];
@@ -228,6 +257,13 @@ fn probe(c: &mut Channel, id: &str) -> Result<String> {
         .and_then(|_| c.flush())
         .and_then(|_| c.read_exact(&mut ok))
         .map_err(|_| NETWORK)?;
+    if socks {
+        return if ok == [1] {
+            Ok("SOCKS5 握手成功".into())
+        } else {
+            Err("请检查免密 SOCKS5 目标和映射授权")
+        };
+    }
     if ok == [1] {
         Ok("TCP 目标可达".into())
     } else {
@@ -235,8 +271,12 @@ fn probe(c: &mut Channel, id: &str) -> Result<String> {
     }
 }
 pub struct Session {
+    account: String,
+    subscription: Option<crate::subscription::Subscription>,
+    pub subscription_error: bool,
     lan: Option<Scope>,
     check_network: Instant,
+    retry_routes: Instant,
     pub lan_error: Option<String>,
     pub routes: Vec<Route>,
     pub name: String,
@@ -248,15 +288,19 @@ pub struct Session {
     pub save_error: bool,
 }
 
+pub fn config_dir() -> Option<PathBuf> {
+    let root = std::env::var_os("LOCALAPPDATA")
+        .or_else(|| std::env::var_os("XDG_CONFIG_HOME"))
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|v| PathBuf::from(v).join(".config")))?;
+    Some(root.join("YiSuFrp"))
+}
 fn preference_path(account: &str) -> Option<PathBuf> {
     if account.is_empty() {
         return None;
     }
-    let root = std::env::var_os("LOCALAPPDATA")
-        .or_else(|| std::env::var_os("XDG_CONFIG_HOME"))
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|v| PathBuf::from(v).join(".config")))?;
-    Some(root.join("YiSuFrp").join(format!("ports-{account}.json")))
+    Some(config_dir()?.join(format!("ports-{account}.json")))
 }
 fn sample(c: &mut Channel) -> Result<Sample> {
     let start = Instant::now();
@@ -364,9 +408,9 @@ impl Session {
                     _ => {}
                 }
                 match rx.recv_timeout(Duration::from_secs(3)) {
-                    Ok(Probe(id, reply)) => {
+                    Ok(Probe(id, socks, reply)) => {
                         if let Some(c) = channel.as_mut() {
-                            let _ = reply.send(probe(c, &id));
+                            let _ = reply.send(probe(c, &id, socks));
                         }
                     }
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -375,8 +419,12 @@ impl Session {
             }
         });
         let mut s = Self {
+            account: dir.account.clone(),
+            subscription: None,
+            subscription_error: false,
             lan: None,
             check_network: Instant::now(),
+            retry_routes: Instant::now() + Duration::from_secs(15),
             lan_error: None,
             path,
             prefs,
@@ -397,8 +445,9 @@ impl Session {
             .retain(|r| dir.mappings.iter().any(|m| m.id == r.mapping.id));
         for m in dir.mappings {
             if let Some(r) = self.routes.iter_mut().find(|r| r.mapping.id == m.id) {
-                let restart =
-                    r.mapping.profile.cert_changed(&m.profile) || r.mapping.status != m.status;
+                let restart = r.mapping.kind != m.kind
+                    || r.mapping.profile.cert_changed(&m.profile)
+                    || r.mapping.status != m.status;
                 r.mapping = m;
                 if restart {
                     r.tunnel = None;
@@ -438,6 +487,32 @@ impl Session {
             .is_err()
         }
     }
+    pub fn subscription_url(&self) -> Option<&str> {
+        self.subscription.as_ref().map(|s| s.url.as_str())
+    }
+    fn refresh_subscription(&mut self) {
+        let nodes: Vec<_> = self
+            .routes
+            .iter()
+            .filter(|r| r.mapping.kind == "V2RAY" && r.ready())
+            .map(|r| (r.mapping.name.clone(), r.port()))
+            .collect();
+        self.subscription_error = false;
+        if nodes.is_empty() {
+            self.subscription = None;
+        } else if let Some(sub) = &mut self.subscription {
+            if !sub.update(nodes) {
+                self.subscription = None;
+                self.subscription_error = true
+            }
+        } else {
+            let reserved: Vec<_> = self.routes.iter().map(Route::port).collect();
+            self.subscription =
+                crate::subscription::Subscription::start(&self.account, nodes, &reserved).ok();
+            self.subscription_error = self.subscription.is_none();
+        }
+    }
+
     pub fn lan(&self) -> Option<&Scope> {
         self.lan.as_ref()
     }
@@ -509,12 +584,13 @@ impl Session {
             let r = &mut self.routes[i];
             if r.port() != port && r.tunnel.is_some() {
                 if let Some(scope) = &self.lan
-                    && !scope.port_available(port)
+                    && !scope.port_available(port, &r.mapping.kind)
                 {
                     return Err("局域网端口被占用，已保留原映射");
                 }
-                TcpListener::bind((Ipv4Addr::LOCALHOST, port))
-                    .map_err(|_| "端口被占用，已保留原映射")?;
+                if !Tunnel::available(port, &r.mapping.kind) {
+                    return Err("端口被占用，已保留原映射");
+                }
                 r.tunnel = None
             }
             r.pref = Preference {
@@ -524,14 +600,17 @@ impl Session {
             r.draft = port.to_string();
             r.start()
         }
+        self.refresh_subscription();
         self.save();
         Ok(())
     }
     pub fn check_tcp(&self, i: usize) -> Receiver<Result<String>> {
         let (tx, rx) = mpsc::channel();
-        let _ = self
-            .probes
-            .send(Probe(self.routes[i].mapping.id.clone(), tx));
+        let _ = self.probes.send(Probe(
+            self.routes[i].mapping.id.clone(),
+            self.routes[i].mapping.kind == "V2RAY",
+            tx,
+        ));
         rx
     }
     pub fn choose_port(&mut self, i: usize) -> Result<()> {
@@ -541,13 +620,31 @@ impl Session {
                 .map_err(|_| "没有可用端口")?
                 .port();
             if self.routes.iter().all(|r| r.port() != port)
-                && self.lan.as_ref().is_none_or(|net| net.port_available(port))
+                && Tunnel::available(port, &self.routes[i].mapping.kind)
+                && self
+                    .lan
+                    .as_ref()
+                    .is_none_or(|net| net.port_available(port, &self.routes[i].mapping.kind))
             {
                 self.routes[i].draft = port.to_string();
                 return self.set(i, true);
             }
         }
         Err("没有可用端口")
+    }
+    pub fn retry_failed_routes(&mut self) -> usize {
+        if Instant::now() < self.retry_routes {
+            return 0;
+        }
+        self.retry_routes = Instant::now() + Duration::from_secs(15);
+        let mut count = 0;
+        for route in &mut self.routes {
+            if route.enabled() && route.error.is_some() {
+                route.retry();
+                count += 1;
+            }
+        }
+        count
     }
     pub fn poll(&mut self) -> Result<()> {
         for r in &mut self.routes {
@@ -568,12 +665,33 @@ impl Session {
                 }
                 Err(mpsc::TryRecvError::Empty) => {
                     self.update_lan();
+                    self.refresh_subscription();
                     return Ok(());
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
+                    self.subscription = None;
                     return Err("连接已断开，请检查网络或账号授权");
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retry_delay_is_bounded_and_resettable() {
+        let mut retry = Reconnect::default();
+        for expected in [2, 4, 8, 16, 30, 30, 30] {
+            assert_eq!(retry.schedule(), expected);
+            assert!(!retry.ready());
+            retry.due = Some(Instant::now());
+            assert!(retry.ready());
+        }
+        retry = Reconnect::default();
+        assert!(!retry.ready());
+        assert_eq!(retry.schedule(), 2);
     }
 }

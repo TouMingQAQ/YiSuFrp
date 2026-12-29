@@ -18,6 +18,10 @@ import (
 	"time"
 )
 
+// Old clients reject the entire directory on an unknown kind. Negotiate
+// extended mappings only on the control connection, leaving FRP unchanged.
+const mappingProtocol = "yisu-mappings/2"
+
 // The gateway tracks each login and its data connections on one public port.
 type session struct {
 	ID, IP, Mapping string
@@ -98,7 +102,9 @@ func (g *gateway) handle(raw net.Conn) {
 		if _, err := raw.Write(g.hello); err != nil {
 			return
 		}
-		c := tls.Server(buffered{raw, r}, g.server)
+		cfg := g.server.Clone()
+		cfg.NextProtos = []string{mappingProtocol}
+		c := tls.Server(buffered{raw, r}, cfg)
 		if c.Handshake() == nil {
 			g.login(raw, c, prefix[4] == '3')
 		}
@@ -159,9 +165,10 @@ func (g *gateway) login(raw net.Conn, c *tls.Conn, multi bool) {
 		return
 	}
 	defer a.remove(raw)
+	extended := multi && c.ConnectionState().NegotiatedProtocol == mappingProtocol
 	var previous []byte
 	for {
-		data, err := a.directory(raw)
+		data, err := a.directory(raw, extended)
 		if err != nil {
 			return
 		}
@@ -219,15 +226,17 @@ func (a *App) probe(raw net.Conn, id string) bool {
 	}
 	m := *a.state.mapping(id)
 	a.mu.Unlock()
-	if m.Kind != "TCP" {
+	if m.Kind != "TCP" && m.Kind != "V2RAY" {
 		return false
 	}
+	deadline := time.Now().Add(3 * time.Second)
 	c, err := net.DialTimeout("tcp", net.JoinHostPort(m.Host, strconv.Itoa(m.TargetPort)), 3*time.Second)
 	if err != nil {
 		return false
 	}
-	c.Close()
-	return true
+	defer c.Close()
+	c.SetDeadline(deadline)
+	return m.Kind != "V2RAY" || socksGreeting(c) == nil
 }
 
 func (a *App) track(raw net.Conn, d Device, v session) {
@@ -266,7 +275,7 @@ func (a *App) signIn(raw net.Conn, secret [32]byte, multi bool) bool {
 	return false
 }
 
-func (a *App) directory(raw net.Conn) ([]byte, error) {
+func (a *App) directory(raw net.Conn, extended bool) ([]byte, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	v, ok := a.sessions[raw]
@@ -279,6 +288,9 @@ func (a *App) directory(raw net.Conn) ([]byte, error) {
 		}
 		dir := Directory{d.ID, d.Name, []ClientMapping{}}
 		for _, m := range a.state.Mappings {
+			if !extended && (m.Kind == "UDP" || m.Kind == "V2RAY") {
+				continue
+			}
 			if !m.Enabled || !slices.Contains(d.Grants, m.ID) {
 				continue
 			}
@@ -333,6 +345,9 @@ func (a *App) authorize(raw net.Conn, leaf *x509.Certificate) int {
 	}
 	if parent == nil {
 		id = legacyID
+		if m := a.state.mapping(id); m == nil || m.Kind == "UDP" || m.Kind == "V2RAY" {
+			return 0
+		}
 	}
 	t := a.routes[id]
 	if t == nil || t.status.Load() != "ready" {

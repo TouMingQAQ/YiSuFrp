@@ -22,7 +22,7 @@
   <a href="./docs/build.md">构建</a>
 </p>
 
-管理员在网页后台添加 HTTP 或 TCP 映射，按账号分配权限。用户凭服务器地址和令牌登录后，就能通过 `127.0.0.1:端口` 访问已授权的网站、数据库等内网服务。
+管理员在网页后台添加 HTTP、TCP、UDP 或 V2RAY 映射，按账号分配权限。用户凭服务器地址和令牌登录后，就能通过 `127.0.0.1:端口` 访问已授权的网站、数据库等内网服务。
 
 ## 下载客户端
 
@@ -67,6 +67,10 @@
 
 例如，文档站的本地端口为 `18080` 时，在浏览器打开 `http://127.0.0.1:18080` 即可访问。
 
+### 使用 UDP 或 V2RAY 映射
+
+UDP 应用直接连接客户端显示的本地端口。V2RAY 映射连接服务端可达的免密 SOCKS5 代理，支持 TCP 和 UDP。启用映射后，在桌面版点击「复制 V2RAY 订阅链接」，粘贴到同一台电脑上 v2rayN 的订阅分组，选择不通过代理更新订阅。[查看服务端配置](./docs/server.md#udp-和-v2ray-映射) · [客户端订阅步骤](./docs/client.md#v2ray-本地订阅)
+
 ### 让同一局域网的其他设备访问
 
 默认仅监听 `127.0.0.1`。连接后打开「局域网共享」，可选择「指定网卡」或「所有网卡」（`0.0.0.0`）。两种模式都保留本机访问。点击映射下方的「复制共享地址」，即可把对应网卡的实际地址发给同网段设备。终端版按 <kbd>L</kbd> 选择共享范围或关闭共享。
@@ -109,7 +113,7 @@ Windows 在解压目录运行 `.\YiSuFrp-TUI.exe`。Linux 进入解压后的 `Yi
 
 | 指南 | 常用操作 |
 | :--- | :--- |
-| [客户端使用指南](./docs/client.md) | [自动登录](./docs/client.md#windows-自动登录) · [开机自启动](./docs/client.md#开机自启动) · [终端快捷键](./docs/client.md#终端版) |
+| [客户端使用指南](./docs/client.md) | [自动登录](./docs/client.md#windows-自动登录) · [自动重连与运行日志](./docs/client.md#自动重连与运行日志) · [开机自启动](./docs/client.md#开机自启动) · [终端快捷键](./docs/client.md#终端版) |
 | [服务端部署与管理](./docs/server.md) | [配置参数](./docs/server.md#主要配置) · [查看账号令牌](./docs/server.md#在管理后台查看当前令牌) · [备份与排查](./docs/server.md#运维与排查) |
 | [构建与发布](./docs/build.md) | [Windows 安装包](./docs/build.md#windows) · [Linux 与 ARM64](./docs/build.md#linux) · [GitHub Actions](./docs/build.md#自动发布) |
 

@@ -160,7 +160,7 @@ impl Scope {
         Ok(())
     }
 
-    fn allows(&self, destination: IpAddr, peer: IpAddr) -> bool {
+    pub(crate) fn allows(&self, destination: IpAddr, peer: IpAddr) -> bool {
         let IpAddr::V4(ip) = peer else { return false };
         self.networks().iter().any(|net| {
             destination == net.ip
@@ -172,7 +172,13 @@ impl Scope {
         })
     }
 
-    pub fn port_available(&self, port: u16) -> bool {
+    pub fn port_available(&self, port: u16, kind: &str) -> bool {
+        if kind == "UDP" {
+            return self
+                .networks()
+                .iter()
+                .all(|n| std::net::UdpSocket::bind((n.ip, port)).is_ok());
+        }
         TcpListener::bind((self.bind_ip(), port)).is_ok()
     }
 }
@@ -207,7 +213,11 @@ fn bind(ip: Ipv4Addr, port: u16) -> io::Result<AsyncListener> {
     AsyncListener::from_std(socket)
 }
 
-async fn bridge(mut peer: TcpStream, target: u16) {
+async fn bridge(mut peer: TcpStream, target: u16, socks: bool) {
+    if socks {
+        let _ = crate::datagram::socks(peer, target).await;
+        return;
+    }
     let connect = TcpStream::connect((Ipv4Addr::LOCALHOST, target));
     if let Ok(Ok(mut local)) = tokio::time::timeout(Duration::from_secs(4), connect).await {
         let _ = tokio::io::copy_bidirectional(&mut peer, &mut local).await;
@@ -216,6 +226,7 @@ async fn bridge(mut peer: TcpStream, target: u16) {
 
 async fn serve(
     mut primary: AsyncListener,
+    socks: bool,
     port: u16,
     target: u16,
     mut changes: mpsc::UnboundedReceiver<Change>,
@@ -268,12 +279,12 @@ async fn serve(
             continue;
         };
         if addr.ip() == Ipv4Addr::LOCALHOST && peer.ip().is_loopback() {
-            local.spawn(bridge(stream, target));
+            local.spawn(bridge(stream, target, socks));
         } else if let Some(scope) = &scope
             && remote.len() < 128
         {
             if scope.allows(addr.ip(), peer.ip()) {
-                remote.spawn(bridge(stream, target));
+                remote.spawn(bridge(stream, target, socks));
             } else if !scope.sources.is_empty() && !reported_denial {
                 // Report once per listener so a Docker proxy is diagnosable without flooding logs.
                 reported_denial = true;
@@ -286,20 +297,68 @@ async fn serve(
     }
 }
 
+fn bind_udp(ip: Ipv4Addr, port: u16) -> io::Result<tokio::net::UdpSocket> {
+    let socket = std::net::UdpSocket::bind((ip, port))?;
+    socket.set_nonblocking(true)?;
+    tokio::net::UdpSocket::from_std(socket)
+}
+
+async fn serve_udp(
+    primary: tokio::net::UdpSocket,
+    port: u16,
+    target: u16,
+    mut changes: mpsc::UnboundedReceiver<Change>,
+) {
+    let local = crate::datagram::serve(primary, target, None);
+    tokio::pin!(local);
+    let mut remote = JoinSet::new();
+    loop {
+        tokio::select! {
+            _ = &mut local => return,
+            Some(_) = remote.join_next(), if !remote.is_empty() => return,
+            change = changes.recv() => {
+                let Some(change) = change else { return };
+                remote.shutdown().await;
+                let mut ok = true;
+                if let Some(scope) = change.scope {
+                    // Binding each interface keeps the destination IP available for ACL checks.
+                    for net in scope.networks() {
+                        let Ok(socket) = bind_udp(net.ip, port) else {
+                            remote.shutdown().await;
+                            ok = false;
+                            break;
+                        };
+                        remote.spawn(crate::datagram::serve(socket, target, Some(scope.clone())));
+                    }
+                }
+                let _ = change.result.send(ok);
+            }
+        }
+    }
+}
+
 impl Forwarder {
-    pub fn start(port: u16, target: u16) -> io::Result<Self> {
+    pub fn start(port: u16, target: u16, kind: &str) -> io::Result<Self> {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
-        let listener = {
-            let _guard = rt.enter();
-            bind(Ipv4Addr::LOCALHOST, port)?
+        let guard = rt.enter();
+        let (tcp, udp) = if kind == "UDP" {
+            (None, Some(bind_udp(Ipv4Addr::LOCALHOST, port)?))
+        } else {
+            (Some(bind(Ipv4Addr::LOCALHOST, port)?), None)
         };
+        drop(guard);
+        let socks = kind == "V2RAY";
         let (changes, rx) = mpsc::unbounded_channel();
         let worker = thread::Builder::new()
             .name(format!("listener-{port}"))
             .spawn(move || {
-                let _ = rt.block_on(serve(listener, port, target, rx));
+                if let Some(listener) = tcp {
+                    let _ = rt.block_on(serve(listener, socks, port, target, rx));
+                } else if let Some(socket) = udp {
+                    rt.block_on(serve_udp(socket, port, target, rx));
+                }
             })?;
         Ok(Self {
             scope: None,
@@ -443,7 +502,8 @@ mod tests {
             .local_addr()
             .unwrap()
             .port();
-        let mut forwarder = Forwarder::start(port, target.local_addr().unwrap().port()).unwrap();
+        let mut forwarder =
+            Forwarder::start(port, target.local_addr().unwrap().port(), "TCP").unwrap();
         let connect = || {
             let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
             stream
@@ -484,9 +544,9 @@ mod tests {
         };
         let busy = TcpListener::bind((n.ip, 0)).unwrap();
         let port = busy.local_addr().unwrap().port();
-        assert!(Forwarder::start(port, 1).is_err());
+        assert!(Forwarder::start(port, 1, "TCP").is_err());
         drop(busy);
-        let listener = Forwarder::start(port, 1).unwrap();
+        let listener = Forwarder::start(port, 1, "TCP").unwrap();
         assert!(listener.running());
         assert!(TcpListener::bind((n.ip, port)).is_err());
         drop(listener);

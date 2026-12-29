@@ -22,7 +22,7 @@ import (
 	"unicode/utf8"
 )
 
-const version = "0.0.3"
+const version = "0.0.4"
 
 //go:embed web/index.html web/login.html web/app.js web/login.js web/style.css web/icon.png
 var web embed.FS

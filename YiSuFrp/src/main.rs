@@ -1,4 +1,5 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+mod activity;
 #[cfg(windows)]
 mod instance;
 #[cfg(windows)]
@@ -10,12 +11,12 @@ use theme::*;
 use yisufrp::{account, lan, tunnel};
 #[cfg(windows)]
 mod windows;
-use account::Session;
+use account::{Authenticated, Reconnect, Session};
 use eframe::egui::{self, Button, Color32 as C, Frame, RichText as Text, Stroke};
 use std::{
     path::Path,
     sync::mpsc::{self, Receiver},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tunnel::Profile;
 
@@ -47,6 +48,13 @@ fn main() -> eframe::Result {
             let ctx = &cc.egui_ctx;
             theme::configure(ctx);
             let mut app = App::new(ctx);
+            let dir = account::config_dir();
+            app.activity = activity::Activity::new(dir.as_deref());
+            if let Some(dir) = dir {
+                app.auto_reconnect = !matches!(
+                    std::fs::read(dir.join("auto-reconnect")), Ok(value) if value == b"false"
+                );
+            }
             #[cfg(windows)]
             {
                 app.tray = windows::Tray::create(cc);
@@ -87,10 +95,13 @@ struct App {
     profile: Option<Profile>,
     session: Option<Session>,
     lan_dialog: Option<(Vec<lan::Scope>, usize)>,
-    pending: Option<Receiver<Result<Session, &'static str>>>,
+    pending: Option<Receiver<Result<Authenticated, &'static str>>>,
     server: String,
     token: String,
     automatic: bool,
+    auto_reconnect: bool,
+    retry: Reconnect,
+    activity: activity::Activity,
     #[cfg(windows)]
     saved: LoginOptions,
     #[cfg(windows)]
@@ -222,13 +233,16 @@ fn mapping_row(
                         }
                         let hint = if r.mapping.kind == "HTTP" {
                             "通过本地端口检测 HTTP 服务"
+                        } else if r.mapping.kind == "V2RAY" {
+                            "从服务端检测 SOCKS5 免密握手"
                         } else {
                             "从服务端检测 TCP 目标端口"
                         };
-                        if ui
-                            .add_enabled(!checking, egui::Link::new("检测"))
-                            .on_hover_text(hint)
-                            .clicked()
+                        if r.mapping.kind != "UDP"
+                            && ui
+                                .add_enabled(!checking, egui::Link::new("检测"))
+                                .on_hover_text(hint)
+                                .clicked()
                         {
                             action = Some(MappingAction::Check);
                         }
@@ -267,6 +281,9 @@ impl App {
             #[cfg(windows)]
             saved: LoginOptions::default(),
             automatic: false,
+            auto_reconnect: true,
+            retry: Reconnect::default(),
+            activity: activity::Activity::default(),
             #[cfg(windows)]
             tray: None,
             icon: theme::texture(ctx, "icon", ICON),
@@ -399,9 +416,12 @@ impl App {
     }
 
     fn busy(&self) -> bool {
-        self.pending.is_some() || self.session.is_some()
+        self.pending.is_some() || self.session.is_some() || self.retry.due.is_some()
     }
     fn say(&mut self, msg: &str, error: bool) {
+        if !msg.is_empty() {
+            self.activity.record(msg);
+        }
         self.message = msg.to_owned();
         self.error = error
     }
@@ -419,23 +439,69 @@ impl App {
             Err(e) => self.say(e, true),
         }
     }
-    fn disconnect(&mut self) {
+    fn end_session(&mut self) {
         self.lan_dialog = None;
         self.pending = None;
         self.automatic = false;
+        self.session = None;
+        self.checking = None;
+        self.activity.end_session();
+    }
+    fn stop(&mut self) {
+        self.end_session();
+        self.retry = Reconnect::default();
         #[cfg(windows)]
         if !self.saved.remember {
             self.token.clear();
         }
-        self.session = None;
-        self.checking = None;
-        self.say("已断开连接", false)
+    }
+    fn disconnect(&mut self) {
+        let connected = self.session.is_some();
+        self.stop();
+        self.say(
+            if connected {
+                "已断开连接"
+            } else {
+                "已取消连接"
+            },
+            false,
+        )
+    }
+    fn interrupted(&mut self, reason: &str) {
+        if self.auto_reconnect && self.profile.is_none() {
+            if self.session.as_ref().is_some_and(|s| s.lan().is_some()) {
+                self.activity.record("连接中断，局域网共享已关闭");
+            }
+            self.end_session();
+            let seconds = self.retry.schedule();
+            self.activity.record(&format!(
+                "{reason}，{seconds} 秒后第 {} 次重连",
+                self.retry.attempt
+            ));
+            self.message = reason.to_owned();
+            self.error = true;
+        } else {
+            self.stop();
+            self.say(reason, true);
+        }
     }
     fn connect(&mut self) {
         if let Some(p) = self.profile.clone() {
             self.session = Some(Session::legacy(p));
+            self.activity.record("已启动旧版设备配置");
             self.say("", false);
             return;
+        }
+        self.retry.due = None;
+        if self.retry.attempt > 0 {
+            self.activity
+                .record(&format!("正在第 {} 次重连", self.retry.attempt));
+        } else {
+            self.activity.record(if self.automatic {
+                "正在自动登录"
+            } else {
+                "正在登录"
+            });
         }
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
@@ -443,38 +509,71 @@ impl App {
         let token = self.token.trim().to_string();
         self.say("", false);
         std::thread::spawn(move || {
-            let _ = tx.send(Session::connect(&addr, &token));
+            let _ = tx.send(Authenticated::login(&addr, &token));
         });
     }
     fn poll(&mut self, ctx: &egui::Context) {
         if self.busy() {
             ctx.request_repaint_after(Duration::from_millis(200))
         }
-        if let Some(rx) = &self.pending
-            && let Ok(r) = rx.try_recv()
-        {
+        if self.retry.ready() {
+            self.connect();
+        }
+        if let Some(rx) = &self.pending {
+            let r = match rx.try_recv() {
+                Ok(r) => r,
+                Err(mpsc::TryRecvError::Disconnected) => Err("登录任务已结束"),
+                Err(mpsc::TryRecvError::Empty) => return,
+            };
             self.pending = None;
+            let reconnecting = self.retry.attempt > 0;
             match r {
-                Ok(s) => {
+                Ok(auth) => {
+                    let s = auth.start();
+                    let event = if reconnecting {
+                        "重连成功"
+                    } else {
+                        "登录成功"
+                    };
+                    self.activity
+                        .record(&format!("{event} · {} 条映射", s.routes.len()));
                     #[cfg(windows)]
-                    self.save_login();
+                    if !reconnecting {
+                        self.save_login();
+                    }
+                    self.retry = Reconnect::default();
                     self.session = Some(s);
-                    if ctx.content_rect().width() < 780. {
+                    if !reconnecting && ctx.content_rect().width() < 780. {
                         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
                             920., 630.,
                         )));
                     }
+                }
+                Err(e) if (self.automatic || reconnecting) && account::retryable(e) => {
+                    self.interrupted(e);
+                }
+                Err(e) if reconnecting => {
+                    self.stop();
+                    self.say(&format!("已停止自动重连：{e}"), true);
                 }
                 Err(e) if self.automatic => self.say(&format!("自动登录失败：{e}"), true),
                 Err(e) => self.say(e, true),
             }
             self.automatic = false;
         }
-        if let Some(s) = &mut self.session
-            && let Err(e) = s.poll()
-        {
-            self.disconnect();
-            self.say(e, true)
+        if let Some(s) = &mut self.session {
+            if let Err(e) = s.poll() {
+                self.interrupted(e);
+            } else {
+                self.activity.observe(s);
+                if self.auto_reconnect && self.profile.is_none() {
+                    let count = s.retry_failed_routes();
+                    if count > 0 {
+                        self.activity
+                            .record(&format!("自动重试 {count} 条异常映射"));
+                    }
+                }
+            }
         }
         if let Some(rx) = &self.checking
             && let Ok(r) = rx.try_recv()
@@ -511,6 +610,30 @@ impl App {
         });
         if s.save_error {
             ui.colored_label(RED, "无法保存端口偏好，请检查本机目录权限");
+        }
+        if let Some(url) = s.subscription_url() {
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add(button("复制 V2RAY 订阅链接"))
+                    .on_hover_text(url)
+                    .clicked()
+                {
+                    ui.ctx().copy_text(url.to_owned());
+                    outcome = Some(("已复制，请在 v2rayN 的订阅分组中粘贴并更新订阅", false));
+                }
+                ui.label(
+                    Text::new("仅本机 · 包含已监听的 V2RAY 映射")
+                        .size(13.)
+                        .color(MUTED),
+                );
+            });
+        } else if s.subscription_error {
+            ui.colored_label(RED, "本地订阅服务启动失败，请检查端口占用");
+        } else if s.routes.iter().any(|r| r.mapping.kind == "V2RAY") {
+            ui.colored_label(
+                MUTED,
+                "启用 V2RAY 映射并等待「已监听」后，即可复制本机订阅链接。",
+            );
         }
         let list_height = (ui.available_height() - 46.).max(110.);
         egui::ScrollArea::vertical()
@@ -586,13 +709,50 @@ impl App {
             self.say(msg, error)
         }
     }
+    fn reconnect_option(&mut self, ui: &mut egui::Ui) {
+        if self.profile.is_some() {
+            return;
+        }
+        if toggle(
+            ui,
+            self.auto_reconnect,
+            "自动重连",
+            "断线后自动恢复连接，并定期重试异常映射",
+        )
+        .clicked()
+        {
+            self.auto_reconnect = !self.auto_reconnect;
+            self.activity.record(if self.auto_reconnect {
+                "已开启自动重连"
+            } else {
+                "已关闭自动重连"
+            });
+            let saved = account::config_dir().is_some_and(|dir| {
+                std::fs::create_dir_all(&dir).is_ok()
+                    && std::fs::write(dir.join("auto-reconnect"), self.auto_reconnect.to_string())
+                        .is_ok()
+            });
+            if !saved {
+                self.say("自动重连设置仅本次生效，无法写入配置目录", true);
+            }
+        }
+    }
     fn brand(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
+            let show_badge = self.session.is_none() || ui.available_width() >= 520.;
             ui.image((self.icon.id(), egui::vec2(40., 40.)));
             ui.label(emphasis("YiSuFrp", 23.));
-            badge(ui, "客户端", VIOLET);
-            #[cfg(any(windows, target_os = "linux"))]
+            if show_badge {
+                badge(ui, "客户端", VIOLET);
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.link("日志").clicked() {
+                    self.activity.open = true;
+                }
+                if self.session.is_some() {
+                    self.reconnect_option(ui);
+                }
+                #[cfg(any(windows, target_os = "linux"))]
                 if toggle(
                     ui,
                     self.startup,
@@ -622,11 +782,14 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(emphasis("连接服务器", 22.));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if busy {
+                        if self.retry.attempt > 0 {
+                            badge(ui, "重连中", GOLD);
+                        } else if busy {
                             badge(ui, "连接中", GOLD);
                         } else {
                             badge(ui, "未连接", MUTED);
                         }
+                        ui.add_enabled_ui(!busy, |ui| self.reconnect_option(ui));
                     });
                 });
                 ui.add_space(12.);
@@ -686,7 +849,9 @@ impl App {
                     })
                     .inner;
                 ui.add_space(14.);
-                let action = if busy {
+                let action = if self.retry.attempt > 0 {
+                    button("取消重连")
+                } else if busy {
                     button("取消连接")
                 } else {
                     primary("登录并获取映射")
@@ -699,7 +864,21 @@ impl App {
                         ui.ctx().request_repaint()
                     }
                 }
-                if self.pending.is_some() {
+                if let Some(at) = self.retry.due {
+                    let seconds = at
+                        .saturating_duration_since(Instant::now())
+                        .as_secs_f32()
+                        .ceil();
+                    ui.colored_label(
+                        GOLD,
+                        format!(
+                            "{}，{seconds} 秒后第 {} 次重连",
+                            self.message, self.retry.attempt
+                        ),
+                    );
+                } else if self.retry.attempt > 0 {
+                    ui.colored_label(GOLD, format!("正在第 {} 次重连…", self.retry.attempt));
+                } else if self.pending.is_some() {
                     ui.colored_label(
                         GOLD,
                         if self.automatic {
@@ -946,5 +1125,68 @@ impl eframe::App for App {
                         });
                 });
             });
+        self.activity.window(ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fail_login(app: &mut App, ctx: &egui::Context, reason: &'static str) {
+        let (tx, rx) = mpsc::channel();
+        app.retry.due = None;
+        app.pending = Some(rx);
+        tx.send(Err(reason)).unwrap();
+        app.poll(ctx);
+    }
+
+    #[test]
+    fn only_automatic_attempts_retry_network_errors_and_denial_stops_them() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx);
+        let dir = tempfile::tempdir().unwrap();
+        app.activity = activity::Activity::new(Some(dir.path()));
+        app.token = "private-test-credential".into();
+        let network = "无法连接服务器，请检查地址和端口";
+        fail_login(&mut app, &ctx, network);
+        assert!(!app.busy());
+        app.automatic = true;
+        fail_login(&mut app, &ctx, network);
+        assert!(app.busy() && app.retry.due.is_some());
+        fail_login(&mut app, &ctx, network);
+        assert_eq!(app.retry.attempt, 2);
+        fail_login(&mut app, &ctx, "令牌无效、已过期或服务已暂停");
+        assert!(!app.busy() && app.error && app.retry.attempt == 0);
+        let logs = std::fs::read_to_string(dir.path().join("client.log")).unwrap();
+        assert!(logs.contains("已停止自动重连"));
+        assert!(!logs.contains("private-test-credential"));
+    }
+
+    #[test]
+    fn disconnect_cancels_wait_and_in_flight_authentication() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx);
+        #[cfg(windows)]
+        {
+            app.saved.remember = false;
+        }
+        app.token = "session-only".into();
+        app.interrupted("断线");
+        assert!(app.busy() && app.token == "session-only");
+        app.disconnect();
+        app.poll(&ctx);
+        assert!(!app.busy() && app.retry.attempt == 0);
+        #[cfg(windows)]
+        assert!(app.token.is_empty());
+        app.interrupted("断线");
+        app.retry.due = Some(Instant::now());
+        app.poll(&ctx);
+        app.disconnect();
+        app.poll(&ctx);
+        assert!(!app.busy() && app.retry.attempt == 0);
+        app.auto_reconnect = false;
+        app.interrupted("断线");
+        assert!(!app.busy() && app.error);
     }
 }

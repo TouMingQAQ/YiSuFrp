@@ -15,7 +15,7 @@ RUN case "$TARGETARCH" in \
     echo "$sha  /tmp/frp.tgz" | sha256sum -c - && tar xzf /tmp/frp.tgz --strip-components=1
 
 FROM scratch
-LABEL org.opencontainers.image.version="0.0.3"
+LABEL org.opencontainers.image.version="0.0.4"
 COPY --from=build --chown=10001:10001 /out/data /data
 COPY --from=build /out/yisufrp-server /app/
 COPY --from=frp /frp/frpc /frp/frps /frp/LICENSE /app/

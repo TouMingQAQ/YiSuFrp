@@ -114,6 +114,7 @@ bindPort = {}
 pub struct Tunnel {
     pub(crate) listener: Option<crate::lan::Forwarder>,
     visitor_port: u16,
+    kind: String,
     child: Child,
     _dir: tempfile::TempDir,
     #[cfg(windows)]
@@ -126,12 +127,24 @@ pub struct Tunnel {
 }
 
 impl Tunnel {
-    pub fn start(p: &Profile, port: u16) -> Result<Self, &'static str> {
+    pub fn available(port: u16, kind: &str) -> bool {
+        if kind == "UDP" {
+            std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, port)).is_ok()
+        } else {
+            TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok()
+        }
+    }
+    pub fn start(p: &Profile, port: u16, kind: &str) -> Result<Self, &'static str> {
         if port < 1024 {
             return Err("请选择 1024 至 65535 之间的本地端口");
         }
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
-            .map_err(|_| "本地端口已占用或不可用，请更换端口")?;
+        let busy = "本地端口已占用或不可用，请更换端口";
+        let reservation = if kind == "UDP" {
+            std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, port)).map_err(|_| busy)?;
+            None
+        } else {
+            Some(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|_| busy)?)
+        };
         let dir = tempfile::Builder::new()
             .prefix("yisufrp-")
             .tempdir()
@@ -170,6 +183,7 @@ impl Tunnel {
             cmd.creation_flags(0x08000000);
         }
         drop(visitor);
+        drop(reservation);
         let mut child = cmd
             .spawn()
             .map_err(|_| "无法启动 frpc，请检查程序同目录的 frpc 文件")?;
@@ -183,7 +197,6 @@ impl Tunnel {
             }
         };
         let stdout = child.stdout.take().unwrap();
-        drop(listener);
         let (tx, events) = mpsc::channel();
         thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -216,6 +229,7 @@ impl Tunnel {
         });
         Ok(Self {
             listener: None,
+            kind: kind.into(),
             visitor_port,
             child,
             _dir: dir,
@@ -265,7 +279,7 @@ impl Tunnel {
             }
         } else {
             self.listener = Some(
-                crate::lan::Forwarder::start(self.port, self.visitor_port)
+                crate::lan::Forwarder::start(self.port, self.visitor_port, &self.kind)
                     .map_err(|_| "本地端口无法监听，请更换端口")?,
             );
         }

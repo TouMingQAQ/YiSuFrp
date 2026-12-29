@@ -15,10 +15,10 @@ use std::{
         mpsc::{self, Receiver},
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use store::{Credentials, Store};
-use yisufrp::account::{Authenticated, Session};
+use yisufrp::account::{Authenticated, Reconnect, Session};
 use yisufrp::lan;
 
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -212,9 +212,7 @@ struct Client {
     login: Credentials,
     session: Option<Session>,
     pending: Option<Receiver<std::result::Result<Authenticated, &'static str>>>,
-    retry: Option<Instant>,
-    backoff: u64,
-    retry_routes: Instant,
+    retry: Reconnect,
     reconnect: bool,
     save: bool,
     message: String,
@@ -227,9 +225,7 @@ impl Client {
             login,
             session: None,
             pending: None,
-            retry: None,
-            backoff: 2,
-            retry_routes: Instant::now(),
+            retry: Reconnect::default(),
             reconnect: false,
             save: false,
             message: String::new(),
@@ -237,7 +233,7 @@ impl Client {
     }
 
     fn connect(&mut self, reconnect: bool) {
-        self.retry = None;
+        self.retry.due = None;
         self.reconnect = reconnect;
         self.message = "正在验证服务器和令牌…".into();
         let (tx, rx) = mpsc::channel();
@@ -253,15 +249,13 @@ impl Client {
         self.session = None;
         self.message = reason.to_owned();
         if self.reconnect {
-            self.retry = Some(Instant::now() + Duration::from_secs(self.backoff));
-            self.message
-                .push_str(&format!("，{} 秒后重连", self.backoff));
-            self.backoff = (self.backoff * 2).min(30);
+            let seconds = self.retry.schedule();
+            self.message.push_str(&format!("，{seconds} 秒后重连"));
         }
     }
 
     fn tick(&mut self, store: &Store) {
-        if self.retry.is_some_and(|at| Instant::now() >= at) {
+        if self.retry.ready() {
             self.connect(true);
         }
         if let Some(rx) = &self.pending {
@@ -278,8 +272,7 @@ impl Client {
                         session.set_lan(Some(net));
                     }
                     self.session = Some(session);
-                    self.backoff = 2;
-                    self.retry_routes = Instant::now() + Duration::from_secs(15);
+                    self.retry = Reconnect::default();
                     self.message.clear();
                     self.reconnect = true;
                     if self.save && store.save(&self.login).is_err() {
@@ -293,13 +286,8 @@ impl Client {
         if let Some(s) = &mut self.session {
             if let Err(e) = s.poll() {
                 self.failed(e);
-            } else if Instant::now() >= self.retry_routes {
-                for route in &mut s.routes {
-                    if route.enabled() && route.error.is_some() {
-                        route.retry();
-                    }
-                }
-                self.retry_routes = Instant::now() + Duration::from_secs(15);
+            } else {
+                s.retry_failed_routes();
             }
         }
     }
@@ -329,6 +317,11 @@ impl Client {
                 r.port(),
                 r.status()
             ));
+        }
+        if let Some(url) = s.subscription_url() {
+            lines.push(format!("V2RAY 本机订阅 {url}"));
+        } else if s.subscription_error {
+            lines.push("无法启动本机订阅服务".into());
         }
         if let Some(error) = &s.lan_error {
             lines.push(error.clone());

@@ -246,7 +246,7 @@
         <p id="empty" class="empty" hidden>添加账号后即可生成专属令牌</p>
       </section>
       <footer>
-        YiSuFrp Server · 0.0.3
+        YiSuFrp Server · 0.0.4
         <span
           ><svg
             aria-hidden="true"
@@ -304,6 +304,8 @@
             >类型<select id="route-kind">
               <option>HTTP</option>
               <option>TCP</option>
+              <option>UDP</option>
+              <option>V2RAY</option>
             </select></label
           >
           <label
@@ -325,6 +327,7 @@
           Docker 中的 127.0.0.1 指容器自身。访问宿主机可填写
           host.docker.internal，访问同一网络的容器可填写服务名。
         </p>
+        <p class="hint" id="route-info" hidden></p>
         <p id="route-error" role="alert"></p>
         <div class="actions">
           <button type="button" id="route-cancel">取消</button

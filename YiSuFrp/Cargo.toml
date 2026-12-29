@@ -1,12 +1,12 @@
 [package]
 name = "yisufrp"
-version = "0.0.8"
+version = "0.0.9"
 edition = "2024"
 default-run = "yisufrp"
 
 [features]
 default = ["desktop", "terminal"]
-desktop = ["dep:eframe", "dep:webbrowser", "dep:raw-window-handle", "dep:tray-icon"]
+desktop = ["dep:eframe", "dep:webbrowser", "dep:raw-window-handle", "dep:tray-icon", "dep:time"]
 terminal = ["dep:ratatui", "dep:crossterm", "dep:ctrlc"]
 
 [[bin]]
@@ -20,6 +20,7 @@ path = "src/terminal/main.rs"
 required-features = ["terminal"]
 
 [dependencies]
+time = { version = "0.3", features = ["local-offset"], optional = true }
 if-addrs = "0.16"
 tokio = { version = "1", features = ["rt", "net", "io-util", "sync", "macros", "time"] }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm_0_29"], optional = true }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,11 +14,11 @@ import (
 )
 
 type Tunnel struct {
-	bin, target, dir, proxy string
-	targetPort, internal    int
-	status                  atomic.Value
-	cancel                  context.CancelFunc
-	done                    chan struct{}
+	bin, target, dir, proxy, kind string
+	targetPort, internal          int
+	status                        atomic.Value
+	cancel                        context.CancelFunc
+	done                          chan struct{}
 }
 
 func (t *Tunnel) stop() {
@@ -29,7 +30,7 @@ func (t *Tunnel) stop() {
 	t.status.Store("paused")
 }
 
-func (t *Tunnel) configure(s State) error {
+func (t *Tunnel) configure(s State, host string, port int) error {
 	if err := os.MkdirAll(t.dir, 0700); err != nil {
 		return err
 	}
@@ -58,7 +59,7 @@ type = "stcp"
 localIP = %q
 localPort = %d
 secretKey = %q
-`, t.internal, s.Token, s.Host, t.proxy, t.target, t.targetPort, s.Secret)
+`, t.internal, s.Token, s.Host, t.proxy, host, port, s.Secret)
 	for path, data := range map[string]string{
 		"frps.toml": server, "home.toml": home, "server.crt": s.Server.Cert, "server.key": s.Server.Key,
 		"clients.crt": trust, "server-ca.crt": s.Server.CA, "provider.crt": s.Provider.Cert, "provider.key": s.Provider.Key,
@@ -75,11 +76,23 @@ func (t *Tunnel) apply(s State) error {
 	if s.Paused {
 		return nil
 	}
-	if err := t.configure(s); err != nil {
+	ctx, cancel := context.WithCancel(context.Background())
+	host, port := t.target, t.targetPort
+	if t.kind == "UDP" || t.kind == "V2RAY" {
+		ln, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			cancel()
+			t.status.Store("error")
+			return err
+		}
+		host, port = "127.0.0.1", ln.Addr().(*net.TCPAddr).Port
+		go t.serveRelay(ctx, ln)
+	}
+	if err := t.configure(s, host, port); err != nil {
+		cancel()
 		t.status.Store("error")
 		return err
 	}
-	ctx, cancel := context.WithCancel(context.Background())
 	t.cancel = cancel
 	t.done = make(chan struct{})
 	t.status.Store("starting")

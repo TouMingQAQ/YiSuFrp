@@ -150,7 +150,8 @@ impl View {
             if text.bytes().all(|b| b.is_ascii_digit()) && draft.len() + text.len() <= 5 {
                 draft.push_str(text);
             }
-        } else if client.session.is_none() && client.pending.is_none() && client.retry.is_none() {
+        } else if client.session.is_none() && client.pending.is_none() && client.retry.due.is_none()
+        {
             let field = if self.token_field {
                 &mut client.login.token
             } else {
@@ -171,10 +172,10 @@ impl View {
     }
 
     fn input(&mut self, c: &mut Client, store: &Store, key: Key, ctrl: bool) -> bool {
-        if c.pending.is_some() || c.retry.is_some() {
+        if c.pending.is_some() || c.retry.due.is_some() {
             if key == Key::Esc {
                 c.pending = None;
-                c.retry = None;
+                c.retry = Default::default();
                 c.message = "已取消连接".into();
             }
             return false;
@@ -437,6 +438,14 @@ impl View {
                 .selected()
                 .map(|i| {
                     let r = &s.routes[i];
+                    if r.mapping.kind == "V2RAY" && r.ready() {
+                        if let Some(url) = s.subscription_url() {
+                            return format!("订阅 {url}");
+                        }
+                        if s.subscription_error {
+                            return "无法启动本机订阅服务".into();
+                        }
+                    }
                     if let Some(net) = s.lan()
                         && r.shared()
                     {

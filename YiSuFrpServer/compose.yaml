@@ -1,7 +1,7 @@
 services:
   yisufrp:
     build: .
-    image: yisufrp-server:0.0.3
+    image: yisufrp-server:0.0.4
     restart: unless-stopped
     ports:
       - "127.0.0.1:${ADMIN_PORT:-7400}:7400"

@@ -32,6 +32,10 @@ type mappingInput struct {
 var safeMappingID = regexp.MustCompile("^(home-web|map-[0-9a-f]{20})$")
 var safeKey = regexp.MustCompile("^[0-9a-f]{64}$")
 
+func validKind(kind string) bool {
+	return kind == "HTTP" || kind == "TCP" || kind == "UDP" || kind == "V2RAY"
+}
+
 // Persisted IDs become directory names and TOML fields. Validate before use.
 func (s State) validMappings() bool {
 	if len(s.Mappings) > 32 {
@@ -39,7 +43,7 @@ func (s State) validMappings() bool {
 	}
 	ids := make(map[string]bool)
 	for _, m := range s.Mappings {
-		if !safeMappingID.MatchString(m.ID) || ids[m.ID] || !safeKey.MatchString(m.Token) || !safeKey.MatchString(m.Secret) || m.LocalPort < 1024 || m.LocalPort > 65535 || (m.Kind != "TCP" && m.Kind != "HTTP") {
+		if !safeMappingID.MatchString(m.ID) || ids[m.ID] || !safeKey.MatchString(m.Token) || !safeKey.MatchString(m.Secret) || m.LocalPort < 1024 || m.LocalPort > 65535 || !validKind(m.Kind) {
 			return false
 		}
 		if _, _, err := target(net.JoinHostPort(m.Host, strconv.Itoa(m.TargetPort))); err != nil {
@@ -116,8 +120,8 @@ func (s *State) changeMapping(in mappingInput, remove bool, public int) error {
 	if in.Name == "" || utf8.RuneCountInString(in.Name) > 32 || strings.ContainsAny(in.Name, "\r\n\t") {
 		return errors.New("映射名称应为 1 至 32 个字符")
 	}
-	if in.Kind != "HTTP" && in.Kind != "TCP" {
-		return errors.New("请选择 HTTP 或 TCP")
+	if !validKind(in.Kind) {
+		return errors.New("请选择 HTTP、TCP、UDP 或 V2RAY")
 	}
 	if _, _, err := target(net.JoinHostPort(in.Host, strconv.Itoa(in.TargetPort))); err != nil || in.TargetPort == public {
 		return errors.New("目标地址无效或端口受限")
@@ -155,7 +159,7 @@ func (a *App) reconcile() {
 	}
 	for id, t := range a.routes {
 		m := a.state.mapping(id)
-		if !a.state.Paused && m != nil && m.Enabled && t.target == m.Host && t.targetPort == m.TargetPort {
+		if !a.state.Paused && m != nil && m.Enabled && t.kind == m.Kind && t.target == m.Host && t.targetPort == m.TargetPort {
 			continue
 		}
 		for c, v := range a.sessions {
@@ -190,7 +194,7 @@ func (a *App) reconcile() {
 		if !m.Enabled || a.routes[m.ID] != nil {
 			continue
 		}
-		t := &Tunnel{bin: a.bin, proxy: m.ID, dir: filepath.Join("routes", m.ID), target: m.Host, targetPort: m.TargetPort}
+		t := &Tunnel{kind: m.Kind, bin: a.bin, proxy: m.ID, dir: filepath.Join("routes", m.ID), target: m.Host, targetPort: m.TargetPort}
 		a.routes[m.ID] = t
 		ln, err := net.Listen("tcp4", "127.0.0.1:0")
 		if err != nil {

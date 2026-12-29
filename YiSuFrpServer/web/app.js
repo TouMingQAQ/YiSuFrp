@@ -49,12 +49,22 @@ function duration(since) {
 }
 const statusLabels = { ready: "运行中", starting: "启动中", paused: "已暂停", error: "服务异常" };
 let editing;
+function routeHint() {
+  const info = $("route-info");
+  info.textContent = {
+    V2RAY: "填写免密 SOCKS5 服务（如 v2rayN 的 10808 端口），支持 TCP 和 UDP。建议本地端口用 20001，避免与客户端代理冲突。授权后可在客户端复制本地订阅链接。",
+    UDP: "转发到指定 UDP 服务。数据报通过现有加密隧道传输，无需额外开放公网 UDP 端口。",
+  }[$("route-kind").value] ?? "";
+  info.hidden = !info.textContent;
+}
+$("route-kind").onchange = routeHint;
 function editRoute(m) {
   if (busy) return;
   editing = m?.id;
   $("route-title").textContent = m ? "编辑映射" : "添加映射";
   $("route-name").value = m?.name ?? "";
   $("route-kind").value = m?.kind ?? "HTTP";
+  routeHint();
   $("route-host").value = m?.host ?? "";
   $("route-target").value = m?.targetPort ?? "";
   $("route-local").value = m?.localPort ?? "";
