@@ -23,7 +23,7 @@
 
 ## macOS
 
-在 Apple 芯片或 Intel Mac 上安装 Xcode 命令行工具、Rust 稳定版和 `jq`，执行 `bash build-macos.sh`。脚本按当前架构下载并校验 FRP，生成包含 `frpc` 的桌面应用和独立终端版。ZIP 文件输出到 `dist/`，使用 ad hoc 签名，未做 Apple 公证。
+在 Apple 芯片或 Intel Mac 上安装 Xcode 命令行工具、Rust 稳定版和 `jq`，执行 `bash build-macos.sh`。脚本默认按当前架构下载并校验 FRP，生成包含 `frpc` 的桌面应用和独立终端版。ZIP 文件输出到 `dist/`，使用 ad hoc 签名，未做 Apple 公证。
 
 ## Linux
 
@@ -39,8 +39,12 @@ CARGO_BUILD_TARGET=aarch64-unknown-linux-gnu \
   bash build-linux.sh
 ```
 
+在 Intel Mac 上运行 `rustup target add aarch64-apple-darwin` 和 `bash build-macos.sh arm64` 可交叉打包 Apple 芯片版本。GitHub Actions 使用 Intel Mac 构建两种架构，检查包内二进制架构和签名，运行 Intel 版测试。
+
 ## 自动发布
 
 在 GitHub Actions 的 [Build clients](https://github.com/TouMingQAQ/YiSuFrp/actions/workflows/client.yml) 中可手动构建并下载测试产物。推送与[客户端版本](../YiSuFrp/Cargo.toml)一致的标签（例如 `v0.0.5`）会触发 Windows x64、Linux x64 / ARM64 和 macOS x64 / ARM64 的测试与打包。全部通过后，工作流会为该标签创建 GitHub Release。
+
+如果构建环境故障导致标签已推送但 Release 尚未创建，可在 main 分支手动运行工作流，填写已有标签 `release_tag`。工作流会核对版本及标签中的客户端源码，留空时仅构建测试产物。
 
 发布工作流会自动生成 `SHA256SUMS.txt`。Windows 服务端需要单独构建。

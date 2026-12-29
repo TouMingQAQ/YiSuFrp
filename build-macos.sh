@@ -2,14 +2,18 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-# Build natively so that the app and its bundled frpc run on the same CPU.
-case "$(uname -sm)" in
-  "Darwin arm64")
+# Xcode includes both SDK targets. CI can build arm64 on an Intel host.
+[[ "$(uname -s)" == Darwin ]] || { echo "Requires macOS" >&2; exit 1; }
+cpu=${1:-$(uname -m)}
+case "$cpu" in
+  arm64)
+    target=aarch64-apple-darwin
     arch=arm64
     frp_arch=arm64
     sha=05b04f1b23ada78c1bd683f510914e4631e8726a3c069a2ab0327600b0aea6cc
     ;;
-  "Darwin x86_64")
+  x86_64)
+    target=x86_64-apple-darwin
     arch=x64
     frp_arch=amd64
     sha=01fd607f73775a79dc7dd4288413b5e0f8efcf790182f05b6ea979e7d88ae039
@@ -27,14 +31,14 @@ curl -fLsS --retry 3 -o "$work/frp.tar.gz" \
 echo "$sha  $work/frp.tar.gz" | shasum -a 256 -c -
 tar -xzf "$work/frp.tar.gz" -C "$work" "$archive/frpc" "$archive/LICENSE"
 
-cargo build --manifest-path YiSuFrp/Cargo.toml --target-dir YiSuFrp/target --release --locked
+cargo build --manifest-path YiSuFrp/Cargo.toml --target-dir YiSuFrp/target --target "$target" --release --locked
 app="$work/YiSuFrp.app"
 bin="$app/Contents/MacOS"
 res="$app/Contents/Resources"
 tui="$work/YiSuFrp-TUI"
 mkdir -p "$bin" "$res" "$tui" "$work/YiSuFrp.iconset"
-install -m755 YiSuFrp/target/release/yisufrp "$bin/YiSuFrp"
-install -m755 YiSuFrp/target/release/yisufrp-tui "$tui/yisufrp-tui"
+install -m755 "YiSuFrp/target/$target/release/yisufrp" "$bin/YiSuFrp"
+install -m755 "YiSuFrp/target/$target/release/yisufrp-tui" "$tui/yisufrp-tui"
 install -m755 "$work/$archive/frpc" "$bin/frpc"
 install -m644 "$work/$archive/LICENSE" "$res/frp-LICENSE"
 cp "$res/frp-LICENSE" "$tui/"
@@ -61,13 +65,15 @@ cat > "$app/Contents/Info.plist" <<EOF
 EOF
 plutil -lint "$app/Contents/Info.plist"
 for exe in "$bin/frpc" "$bin/YiSuFrp" "$tui/yisufrp-tui"; do
-  lipo "$exe" -verify_arch "$(uname -m)"
+  lipo "$exe" -verify_arch "$cpu"
   codesign --force --sign - "$exe"
 done
 cp "$bin/frpc" "$tui/"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
-"$tui/yisufrp-tui" --version
-"$bin/frpc" --version
+if [[ "$cpu" == "$(uname -m)" ]]; then
+  "$tui/yisufrp-tui" --version
+  "$bin/frpc" --version
+fi
 ditto -c -k --keepParent "$app" "dist/YiSuFrp-macos-$arch.zip"
 ditto -c -k --keepParent "$tui" "dist/YiSuFrp-TUI-macos-$arch.zip"
