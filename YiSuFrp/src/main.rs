@@ -599,7 +599,7 @@ impl App {
         if let Some(url) = s.subscription_url() {
             ui.horizontal_wrapped(|ui| {
                 if ui
-                    .add(button("复制 V2RAY 订阅链接"))
+                    .add(button("复制本机订阅链接"))
                     .on_hover_text(url)
                     .clicked()
                 {
@@ -607,9 +607,13 @@ impl App {
                     outcome = Some(("已复制，请在 v2rayN 的订阅分组中粘贴并更新订阅", false));
                 }
                 ui.label(
-                    Text::new("仅本机 · 包含已监听的 V2RAY 映射")
-                        .size(13.)
-                        .color(MUTED),
+                    Text::new(if lan.is_some() {
+                        "V2RAY · 仅本机使用"
+                    } else {
+                        "V2RAY · 开启局域网共享后可供其他设备订阅"
+                    })
+                    .size(13.)
+                    .color(MUTED),
                 );
             });
         } else if s.subscription_error {
@@ -626,6 +630,24 @@ impl App {
             .max_height(list_height)
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                for (ip, url) in s.lan_subscriptions() {
+                    ui.horizontal_wrapped(|ui| {
+                        if let Some(url) = url {
+                            if ui
+                                .add(button("复制局域网订阅链接"))
+                                .on_hover_text(url)
+                                .clicked()
+                            {
+                                ui.ctx().copy_text(url.to_owned());
+                                outcome =
+                                    Some(("已复制局域网链接，请在同网段设备上直接更新订阅", false));
+                            }
+                            ui.label(Text::new(format!("V2RAY · {ip}")).color(BLUE));
+                        } else {
+                            ui.colored_label(RED, format!("{ip} 的局域网订阅启动失败，5 秒后重试"));
+                        }
+                    });
+                }
                 if s.routes.is_empty() {
                     card().inner_margin(28).show(ui, |ui| {
                         ui.vertical_centered(|ui| {
@@ -923,7 +945,7 @@ impl App {
                 Frame::new().fill(C::from_rgb(255, 247, 228)).corner_radius(10).inner_margin(12)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.colored_label(GOLD, "同网段设备无需令牌即可访问所有已启用的映射，\n包括之后启用的映射。请仅在可信网络中开启。");
+                        ui.colored_label(GOLD, "同网段设备无需令牌即可访问已启用和之后启用的映射，包括 V2RAY 代理和订阅。请仅在可信网络中开启。");
                     });
                 ui.add_space(12.);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

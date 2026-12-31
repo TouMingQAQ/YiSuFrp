@@ -64,7 +64,7 @@ Docker 中的 `127.0.0.1` 指向容器自身。访问同一网络中的容器时
 | 类型 | 服务端目标 | 客户端用途 |
 | --- | --- | --- |
 | UDP | 具体 UDP 服务的地址和端口 | 在本地 UDP 端口双向收发数据报 |
-| V2RAY | 免密 SOCKS5 入口，如 v2rayN 的混合代理端口 | 提供 SOCKS5 TCP CONNECT 和 UDP ASSOCIATE，并生成本机订阅 |
+| V2RAY | 免密 SOCKS5 入口，如 v2rayN 的混合代理端口 | 提供 SOCKS5 TCP CONNECT 和 UDP ASSOCIATE，由客户端生成本机订阅和可选的局域网订阅 |
 
 例如，YiSuFrp 服务端运行在 Docker Desktop 中，宿主机 v2rayN 监听 `10808`。在管理后台将映射类型选为 **V2RAY**，目标地址填 `host.docker.internal`，目标端口填 `10808`，建议本地端口填 `20001`。保存、启用并给账号授权，再按[客户端订阅步骤](./client.md#v2ray-本地订阅)导入。修改已有 TCP 映射的类型后，客户端可能保留原端口偏好，需在客户端改成未占用的端口。
 

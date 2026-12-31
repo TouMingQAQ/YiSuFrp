@@ -151,7 +151,7 @@ fn run_scope(args: &[String]) -> Result<Option<lan::Scope>> {
         network = network.with_sources(value)?;
     }
     eprintln!(
-        "局域网共享 · {} · 允许来源 {} · 这些设备无需令牌即可访问已启用的映射",
+        "局域网共享 · {} · 允许来源 {} · 这些设备无需令牌即可访问已启用的映射及 V2RAY 订阅",
         network.label(),
         sources.map_or("同网段", String::as_str)
     );
@@ -337,6 +337,12 @@ impl Client {
             lines.push(format!("V2RAY 本机订阅 {url}"));
         } else if s.subscription_error {
             lines.push("无法启动本机订阅服务".into());
+        }
+        for (ip, url) in s.lan_subscriptions() {
+            lines.push(match url {
+                Some(url) => format!("V2RAY 局域网订阅 {url}"),
+                None => format!("{ip} 的局域网订阅启动失败，5 秒后重试"),
+            });
         }
         if let Some(error) = &s.lan_error {
             lines.push(error.clone());

@@ -1,5 +1,6 @@
 use crate::{
     lan::{Forwarder, Scope},
+    subscription::Subscription,
     tunnel::{Profile, Tunnel},
 };
 use base64::{
@@ -287,7 +288,8 @@ fn probe(c: &mut Channel, id: &str, socks: bool) -> Result<String> {
 }
 pub struct Session {
     account: String,
-    subscription: Option<crate::subscription::Subscription>,
+    subscription: Option<Subscription>,
+    lan_subscriptions: BTreeMap<Ipv4Addr, std::result::Result<Subscription, Instant>>,
     pub subscription_error: bool,
     lan: Option<Scope>,
     check_network: Instant,
@@ -436,6 +438,7 @@ impl Session {
         let mut s = Self {
             account: dir.account.clone(),
             subscription: None,
+            lan_subscriptions: BTreeMap::new(),
             subscription_error: false,
             lan: None,
             check_network: Instant::now(),
@@ -505,25 +508,57 @@ impl Session {
     pub fn subscription_url(&self) -> Option<&str> {
         self.subscription.as_ref().map(|s| s.url.as_str())
     }
-    fn refresh_subscription(&mut self) {
-        let nodes: Vec<_> = self
-            .routes
+    /// A missing URL means the listener for this particular NIC failed to bind.
+    pub fn lan_subscriptions(&self) -> impl ExactSizeIterator<Item = (Ipv4Addr, Option<&str>)> {
+        self.lan_subscriptions
             .iter()
-            .filter(|r| r.mapping.kind == "V2RAY" && r.ready())
-            .map(|r| (r.mapping.name.clone(), r.port()))
-            .collect();
+            .map(|(&ip, sub)| (ip, sub.as_ref().ok().map(|s| s.url.as_str())))
+    }
+
+    fn refresh_subscription(&mut self) {
+        let mut nodes = Vec::new();
+        let mut shared = Vec::new();
+        for route in &self.routes {
+            if route.mapping.kind == "V2RAY" && route.ready() {
+                let node = (route.mapping.name.clone(), route.port());
+                if route.shared() {
+                    shared.push(node.clone());
+                }
+                nodes.push(node);
+            }
+        }
+        if shared.is_empty() {
+            self.lan_subscriptions.clear();
+        } else if let Some(scope) = &self.lan {
+            for net in scope.networks() {
+                let ip = net.ip;
+                match self.lan_subscriptions.get_mut(&ip) {
+                    Some(Ok(sub)) => {
+                        if sub.update(&shared) {
+                            continue;
+                        }
+                    }
+                    Some(Err(retry)) if Instant::now() < *retry => continue,
+                    _ => {}
+                }
+                let reserved: Vec<_> = self.routes.iter().map(Route::port).collect();
+                let sub =
+                    Subscription::start_lan(&self.account, shared.clone(), &reserved, ip, scope)
+                        .map_err(|_| Instant::now() + RETRY_INTERVAL);
+                self.lan_subscriptions.insert(ip, sub);
+            }
+        }
         self.subscription_error = false;
         if nodes.is_empty() {
             self.subscription = None;
         } else if let Some(sub) = &mut self.subscription {
-            if !sub.update(nodes) {
+            if !sub.update(&nodes) {
                 self.subscription = None;
                 self.subscription_error = true
             }
         } else {
             let reserved: Vec<_> = self.routes.iter().map(Route::port).collect();
-            self.subscription =
-                crate::subscription::Subscription::start(&self.account, nodes, &reserved).ok();
+            self.subscription = Subscription::start(&self.account, nodes, &reserved).ok();
             self.subscription_error = self.subscription.is_none();
         }
     }
@@ -538,9 +573,11 @@ impl Session {
         self.lan = network;
         self.check_network = Instant::now();
         self.update_lan();
+        self.refresh_subscription();
     }
 
     fn stop_lan(&mut self) {
+        self.lan_subscriptions.clear();
         self.lan = None;
         for route in &mut self.routes {
             if let Some(listener) = route.tunnel.as_mut().and_then(|t| t.listener.as_mut()) {
@@ -553,10 +590,15 @@ impl Session {
         let Some(scope) = &mut self.lan else { return };
         if Instant::now() >= self.check_network {
             self.check_network = Instant::now() + Duration::from_secs(3);
+            let previous = scope.clone();
             if let Err(error) = scope.refresh() {
                 self.lan_error = Some(format!("{error}，局域网共享已关闭"));
                 self.stop_lan();
                 return;
+            }
+            // Listeners capture the destination and permitted sources at bind time.
+            if *scope != previous {
+                self.lan_subscriptions.clear();
             }
         }
         for route in &mut self.routes {
@@ -684,6 +726,7 @@ impl Session {
                     return Ok(());
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
+                    self.lan_subscriptions.clear();
                     self.subscription = None;
                     return Err("连接已断开，请检查网络或账号授权");
                 }

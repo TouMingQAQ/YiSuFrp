@@ -340,7 +340,14 @@ impl View {
                 }
             }
             Key::Left | Key::Right if s.lan().is_some() => {
-                let count = s.lan().unwrap().networks().len();
+                let count = if selected
+                    .and_then(|i| s.routes.get(i))
+                    .is_some_and(|r| r.mapping.kind == "V2RAY" && r.ready())
+                {
+                    1 + s.lan_subscriptions().len()
+                } else {
+                    s.lan().unwrap().networks().len()
+                };
                 self.lan_index =
                     (self.lan_index + if key == Key::Left { count - 1 } else { 1 }) % count;
                 c.message.clear();
@@ -415,7 +422,7 @@ impl View {
             Constraint::Length(2),
             Constraint::Length(2),
             Constraint::Fill(1),
-            Constraint::Length(2),
+            Constraint::Length(if w < 60 { 3 } else { 2 }),
             Constraint::Length(2),
         ]));
         let ready = s.routes.iter().filter(|r| r.ready()).count();
@@ -508,11 +515,20 @@ impl View {
                 .map(|i| {
                     let r = &s.routes[i];
                     if r.mapping.kind == "V2RAY" && r.ready() {
-                        if let Some(url) = s.subscription_url() {
-                            return format!("订阅 {url}");
+                        let count = 1 + s.lan_subscriptions().len();
+                        let i = self.lan_index % count;
+                        let more = if count > 1 {
+                            format!("  ←→ 切换 {}/{}", i + 1, count)
+                        } else {
+                            String::new()
+                        };
+                        if i == 0 {
+                            let url = s.subscription_url().unwrap_or("无法启动本机订阅服务");
+                            return format!("本机订阅{more}\n{url}");
                         }
-                        if s.subscription_error {
-                            return "无法启动本机订阅服务".into();
+                        if let Some((ip, url)) = s.lan_subscriptions().nth(i - 1) {
+                            let url = url.unwrap_or("局域网订阅启动失败，5 秒后重试");
+                            return format!("局域网订阅  {ip}:{}{more}\n{url}", r.port());
                         }
                     }
                     if let Some(net) = s.lan()
@@ -561,7 +577,7 @@ impl View {
                 .fg(MUTED),
                 Line::from(format!("  {}", all[*selected].label())).fg(ICE),
                 Line::from(""),
-                Line::from("  同网段设备无需令牌即可访问全部已启用的映射，").fg(GOLD),
+                Line::from("  同网段设备可免令牌访问启用的映射和 V2RAY 订阅，").fg(GOLD),
                 Line::from("  包括之后启用的映射。请仅在可信网络中开启。").fg(GOLD),
                 Line::from("  保留 127.0.0.1，断开后自动关闭共享。").fg(MUTED),
                 Line::from(""),
